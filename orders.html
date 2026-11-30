@@ -2730,7 +2730,7 @@ function renderTiles(){
   const t = (kind, a, b, cls) => '<button type="button" class="tile ' + (cls || "") + '" data-tile="' + kind + '"><small>' + a + '</small><b>' + b + '</b><span class="go">Tap to see details</span></button>';
   const infos = live.map((o) => pendingInfo(o)), need = infos.filter((p) => p.pending > 0), onTime = infos.filter((p) => p.waiting).length, proofs = need.reduce((a, p) => a + p.proofs, 0);
   const tp = '<button type="button" class="tile wide ' + (need.length ? "alert" : "good") + '" data-tile="pending"><small>Action pending</small><b>' + (need.length ? need.length + (need.length === 1 ? " order needs action" : " orders need action") : "Nothing needs action") + '</b><span class="go">' + (need.length ? proofs + (proofs === 1 ? " proof" : " proofs") + " missing" + (onTime ? ", " + onTime + " in transit on schedule" : "") + ". Tap to see" : (onTime ? onTime + " in transit, on schedule. Tap to see" : "Tap to see details")) + '</span></button>';
-  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
+  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + (window.bpTileHtml ? window.bpTileHtml() : "") + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
 }
 /* tap a tile: groups, then orders, then the order itself */
 let lastDetail = "";
@@ -2776,6 +2776,7 @@ function showDetail(kind){
   else if (kind === "reports") $("detailBody").innerHTML = repScreenHtml();
   else if (kind === "expenses") $("detailBody").innerHTML = expScreenHtml();
   else if (kind === "backup") $("detailBody").innerHTML = bakScreenHtml();
+  else if (kind === "bpost") { window.bpOpen(); }
   else if (kind === "vframe") { vfSt.lots = []; vfSt.on = []; vfSt.msg = ""; $("detailBody").innerHTML = vfScreenHtml(); }
   else if (kind === "receipts") $("detailBody").innerHTML = receiptsScreenHtml();
   else if (kind.indexOf("rcpt:") === 0) $("detailBody").innerHTML = receiptDetailHtml(kind.slice(5));
@@ -4123,6 +4124,158 @@ document.addEventListener("click", async (e) => {
   }
 });
 document.addEventListener("change", (e) => { const k = e.target && e.target.getAttribute && e.target.getAttribute("data-vfk"); if (k !== null && k !== undefined) { vfSt.on[+k] = e.target.checked; vfShow(); } });
+(function(){
+
+/* ---------- Booking post: one picture + text for a booking or payment, built from real orders and receipts ---------- */
+const bpTileHtml = () => '<button type="button" class="tile wide" data-tile="bpost"><small>Booking post</small><b>Picture and text for the WhatsApp group</b><span class="go">Booked, token, part payment or full amount. Tap to open</span></button>';
+const bp = { q: "", view: "open", sel: new Set(), stAuto: true, st: "booked", cs: "", csTouched: false, msg: "" };
+const bpLI = new Map(), bpPI = new Map(), bpBC = new Map(), bpLoading = new Set();
+let CUR = { sel: [], lots: [], pays: [], paid: 0, total: 0 };
+const BP_ST = [["booked","Booked","BOOKED","#02c3a3","#00110e","booked"],["token","Token received","TOKEN RECEIVED","#ee8833","#1a0d00","booked and token amount received"],["part","Part payment received","PART PAYMENT RECEIVED","#2f7fd6","#ffffff","booked and part payment received"],["full","Full amount received","FULL AMOUNT RECEIVED","#1e8c50","#ffffff","booked and full amount received"]];
+const BP_PAL = ["#f3d7e6","#d3e6f5","#d8ead3","#f5e6c8","#e4d8f2","#d3f0ee"];
+const bpR = (x) => "₹" + Math.round(x).toLocaleString("en-IN");
+const R = bpR;
+function cont(x,im,a,b,w,h){const r=Math.min(w/im.width,h/im.height),dw=im.width*r,dh=im.height*r;x.drawImage(im,a+(w-dw)/2,b+(h-dh)/2,dw,dh)}
+
+function rr(x,a,b,w,h,r){x.beginPath();x.roundRect?x.roundRect(a,b,w,h,r):x.rect(a,b,w,h)}
+
+function lotTile(x,l,a,y,w,h){x.save();rr(x,a,y,w,h,22);x.clip();
+if(l.img){x.fillStyle="#101820";x.fillRect(a,y,w,h);cont(x,l.img,a,y,w,h-78);x.fillStyle="#0f2a2a";x.fillRect(a,y+h-78,w,78);x.restore();x.fillStyle="#fff";x.font=`bold ${w>420?32:25}px sans-serif`;x.fillText("Lot "+l.lot,a+16,y+h-50);x.fillStyle="#e4e4e4";x.font=`${w>420?23:18}px sans-serif`;x.fillText(l.name+" · "+l.q+" Pcs",a+16,y+h-20);return}
+x.fillStyle=l.c;x.fillRect(a,y,w,h);x.fillStyle="rgba(0,0,0,.18)";x.beginPath();x.arc(a+w/2,y+h*.4,Math.min(w,h)*.18,0,7);x.fill();x.fillStyle="rgba(0,0,0,.45)";x.font="bold 22px sans-serif";x.textAlign="center";x.fillText("order screenshot here",a+w/2,y+h*.4+Math.min(w,h)*.3);x.textAlign="left";
+const tg=x.createLinearGradient(0,y+h-140,0,y+h);tg.addColorStop(0,"rgba(0,0,0,0)");tg.addColorStop(1,"rgba(0,0,0,.88)");x.fillStyle=tg;x.fillRect(a,y+h-140,w,140);x.restore();x.fillStyle="#fff";x.font=`bold ${w>420?34:26}px sans-serif`;x.fillText("Lot "+l.lot,a+16,y+h-52);x.fillStyle="#e4e4e4";x.font=`${w>420?24:19}px sans-serif`;x.fillText(l.name+" · "+l.q+" Pcs",a+16,y+h-22)}
+
+function payTile(x,p,a,y,w,h,show){x.save();rr(x,a,y,w,h,22);x.clip();x.fillStyle="#fff";x.fillRect(a,y,w,h);if(p.img)cont(x,p.img,a,y+54,w,h-54-46);else{x.fillStyle="#e8eef0";x.fillRect(a,y+54,w,h-100);x.fillStyle="#44505a";x.font="bold 34px sans-serif";x.textAlign="center";x.fillText(R(p.amt),a+w/2,y+h/2);x.font="22px sans-serif";x.fillText("no screenshot",a+w/2,y+h/2+40)}x.restore();
+x.fillStyle="#1e8c50";rr(x,a,y,w,54,22);x.fill();x.fillRect(a,y+30,w,24);x.fillStyle="#fff";x.font=(w<400?"bold 19px sans-serif":"bold 24px sans-serif");x.textAlign="center";x.fillText(p.lab.toUpperCase()+(show?" "+R(p.amt):""),a+w/2,y+28);
+const os=Object.keys(p.sh).filter(k=>p.sh[k]>0&&true),ls=os.map(k=>(CUR.sel.find(o=>o.no===k)||{lots:[]}).lots.map(l=>l.lot).join("+")).join(" + ");x.fillStyle="#0f2a2a";x.fillRect(a,y+h-46,w,46);x.fillStyle="#fff";x.font=(w<400?"bold 17px sans-serif":"bold 21px sans-serif");x.fillText(w<400?(os.length>1?"ONE FOR "+os.length+" LOTS":"Lot "+ls)+" · "+p.dshort:(os.length>1?"ONE PAYMENT · ":"")+"Lot "+ls+" · "+p.dshort,a+w/2,y+h-22);x.textAlign="left"}
+
+function draw(){const L=CUR.lots,Ps=CUR.pays,c=$("bpCv"),x=c.getContext("2d"),W=1080,s=BP_ST.find(v=>v[0]===curSt()),show=$("bpAmts").checked,GAP=20,AW=1000;let y=250;const plan=[],n=Ps.length;
+if(n===1){const hw=520,hh=1000,rw=AW-hw-GAP,right=L.slice(0,3),rest=L.slice(3);plan.push({k:"hero",y,hh,hw,rw,right});y+=hh+GAP;if(rest.length){const cols=rest.length<=2?2:3;for(let i=0;i<rest.length;i+=cols){const r=rest.slice(i,i+cols),w=(AW-(r.length-1)*GAP)/r.length;plan.push({k:"row",y,r,w,h:Math.min(w*.95,420)});y+=Math.min(w*.95,420)+GAP}}}
+else if(n>=2){const per=n<=3?n:2;for(let i=0;i<n;i+=per){const r=Ps.slice(i,i+per),w=(AW-(r.length-1)*GAP)/r.length,h=Math.min(w*2.0,per===2?800:860);plan.push({k:"pays",y,r,w,h});y+=h+GAP}
+const cols=L.length<=2?Math.max(1,L.length):3;for(let i=0;i<L.length;i+=cols){const r=L.slice(i,i+cols),w2=(AW-(r.length-1)*GAP)/r.length,h=r.some(q=>q.img)?Math.min(w2*1.5,640):Math.min(w2*.8,340);plan.push({k:"row",y,r,w:w2,h});y+=h+GAP}}
+else{const cols=L.length<=1?1:L.length<=4?2:3;for(let i=0;i<L.length;i+=cols){const r=L.slice(i,i+cols),w=(AW-(r.length-1)*GAP)/r.length,h=cols===1?820:Math.min(w*1.05,700);plan.push({k:"row",y,r,w,h});y+=h+GAP}}
+const pb=n&&show?110:0;y+=pb;const H=y+230;c.width=W;c.height=Math.max(H,700);
+const g=x.createLinearGradient(0,0,0,c.height);g.addColorStop(0,"#0a0e10");g.addColorStop(1,"#0a2a2a");x.fillStyle=g;x.fillRect(0,0,W,c.height);x.strokeStyle="#02c3a3";x.lineWidth=5;rr(x,14,14,W-28,c.height-28,44);x.stroke();
+if(PV_LOGO.naturalWidth)x.drawImage(PV_LOGO,50,40,110,110);x.textBaseline="middle";x.fillStyle="#02c3a3";x.font="bold 42px Georgia,serif";x.fillText("AK Brands Marketing©",184,78);x.fillStyle="#a5a5a7";x.font="italic 24px Georgia,serif";x.fillText("Source The Value.",186,124);
+x.fillStyle="#02c3a3";rr(x,50,170,260,56,28);x.fill();x.fillStyle="#00110e";x.font="bold 24px sans-serif";x.textAlign="center";x.fillText(L.length+(L.length===1?" LOT":" LOTS")+" BOOKED",180,199);x.fillStyle=s[3];rr(x,330,170,W-380,56,28);x.fill();x.fillStyle=s[4];x.fillText("✔ "+s[2],330+(W-380)/2,199);x.textAlign="left";
+plan.forEach(p=>{if(p.k==="hero"){payTile(x,Ps[0],40,p.y,p.hw,p.hh,show);const m=p.right.length||1,hh=(p.hh-(m-1)*GAP)/m;p.right.forEach((l,i)=>lotTile(x,l,40+p.hw+GAP,p.y+i*(hh+GAP),p.rw,hh))}else if(p.k==="pays")p.r.forEach((q,i)=>payTile(x,q,40+i*(p.w+GAP),p.y,p.w,p.h,show));else p.r.forEach((l,i)=>lotTile(x,l,40+i*(p.w+GAP),p.y,p.w,p.h))});
+if(pb){const by=y-pb+10,pd=CUR.paid,t=CUR.total,full=pd>=t-.5;x.fillStyle=full?"#1e8c50":"#ee8833";rr(x,40,by,AW,84,22);x.fill();x.fillStyle=full?"#fff":"#1a0d00";x.font="bold 32px sans-serif";x.textAlign="center";x.fillText(full?"✔ FULLY PAID · "+R(t):"PAID "+R(pd)+" OF "+R(t)+" · BALANCE "+R(t-pd),W/2,by+43);x.textAlign="left"}
+const fy=c.height-170;x.textAlign="center";x.fillStyle="#a5a5a7";x.font="26px sans-serif";x.fillText("From "+$("bpCs").value.trim()+" customer",W/2,fy-10);x.fillStyle="#02c3a3";x.font="italic bold 40px Georgia,serif";x.fillText("Thanks for trusting",W/2,fy+50);x.fillStyle="#fff";x.font="bold 34px sans-serif";x.fillText("AK Brands Marketing©",W/2,fy+100);x.textAlign="left"}
+
+function bpModel(){
+  const sel = orders.filter((o) => bp.sel.has(o.orderNo)), lots = [], groups = {};
+  sel.forEach((o) => {
+    (o.items || []).forEach((it, j) => { if (!(it.name || "").trim() && !(it.lotNo || "").trim()) return; const k = o.orderNo + "|" + j, e = bpLI.get(k) || {}, u = String(it.unit || "Pieces").trim();
+      lots.push({ key: k, o: o.orderNo, lot: String(it.lotNo || "").trim(), name: plain(it.name || "").trim(), q: String(it.qty || "").trim(), unit: u.charAt(0).toUpperCase() + u.slice(1), c: BP_PAL[lots.length % BP_PAL.length], img: e.img || null, cov: !!e.cov }); });
+    (o.payments || []).forEach((p, i) => { const a = num(p.amount); if (!(a > 0)) return; const key = p.rcpt || (o.orderNo + "#" + i), g = groups[key] || (groups[key] = { id: key, date: p.date || "", kind: p.kind || "Part payment", mode: p.mode || "", amt: 0, tot: num(p.rcptTotal), file: null, sh: {} });
+      g.sh[o.orderNo] = (g.sh[o.orderNo] || 0) + a; g.amt += a; if (p.rcptFile && !g.file) g.file = p.rcptFile; });
+  });
+  const total = sel.reduce((a, o) => a + calc(o).payable, 0);
+  let pays = Object.values(groups).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
+  pays.forEach((g) => { if (g.tot > 0) g.amt = g.tot; const e = bpPI.get(g.id) || {}; g.img = e.img || null; g.cov = !!e.cov; g.has = !!g.file || !!e.img; g.lab = g.kind; g.dshort = String(fmtDate(g.date)).slice(0, 6).trim(); g.share = Object.values(g.sh).reduce((a, v) => a + v, 0); });
+  const paid = pays.reduce((a, g) => a + g.share, 0);
+  if (pays.length === 1 && paid >= total - 0.5) pays[0].lab = "Full amount";
+  CUR = { sel: sel.map((o) => ({ no: o.orderNo, lots: lots.filter((l) => l.o === o.orderNo) })), lots, pays, paid, total };
+  return CUR;
+}
+function bpAuto(){ const m = CUR; if (!m.paid) return "booked"; if (m.paid >= m.total - 0.5) return "full"; return m.pays.length === 1 && m.pays[0].kind === "Token" ? "token" : "part"; }
+const curSt = () => bp.stAuto ? bpAuto() : bp.st;
+function bpText(){ const L = CUR.lots; if (!L.length) return ""; const s = BP_ST.find((x) => x[0] === curSt()); return L.map((l) => pvLine({ lot: l.lot, name: l.name, qty: l.q, unit: l.unit })).join("\n") + "\n\n" + L.length + " Lot " + s[5] + " from *" + String(bp.cs).trim() + "* customer\n\nThanks for trusting\nAK Brands Marketing©"; }
+function bpHay(o){ const c = o.customer || {}; return [c.name, c.firm, String(c.phone || "").replace(/\D/g, ""), c.phone, c.city, c.state, o.orderNo, (o.items || []).map((i) => (i.lotNo || "") + " " + (i.name || "")).join(" ")].join(" ").toLowerCase(); }
+function bpResults(){
+  const toks = bp.q.toLowerCase().split(/\s+/).filter(Boolean), cl = orders.filter((o) => o.status !== "Cancelled");
+  const hit = (o) => toks.length && toks.every((t) => bpHay(o).indexOf(t) >= 0), isOpen = (o) => calc(o).balance > 0.5;
+  let L = cl.filter((o) => bp.sel.has(o.orderNo) || (hit(o) && (bp.view === "all" || isOpen(o))));
+  const M = cl.filter(hit), openN = M.filter(isOpen).length;
+  $("bpQn").textContent = toks.length ? M.length + (M.length === 1 ? " order" : " orders") + " found" + (bp.view === "open" ? ", " + openN + " with a balance due" : "") + ". Orders you ticked stay on screen." : "Type a name, number, lot or order number.";
+  if (L.length > 40) L = L.slice(0, 40);
+  const by = {}; L.forEach((o) => { const k = groupKeyOf(o); (by[k] = by[k] || []).push(o); });
+  return Object.keys(by).map((k) => { const o0 = by[k][0], c = o0.customer || {};
+    return '<div style="margin-top:8px"><b>' + esc(c.name || c.firm || "No name") + '</b> <small>' + esc(prettyPhone(c.phone) || "") + ' &middot; ' + esc([c.city, c.state].filter(Boolean).join(" ")) + '</small></div>' + by[k].map((o) => { const cc = calc(o), lt = (o.items || []).filter((i) => i.lotNo || i.name).map((i) => "Lot " + esc(i.lotNo || "") + " " + esc(plain(i.name || ""))).join(", ");
+      return '<label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" data-bo="' + esc(o.orderNo) + '"' + (bp.sel.has(o.orderNo) ? " checked" : "") + '><span><b>' + esc(o.orderNo) + '</b> &middot; ' + inr(cc.payable) + (cc.balance > 0.5 ? ' &middot; balance ' + inr(cc.balance) : ' &middot; <b>fully paid</b>') + '<br><small>' + lt + '</small></span></label>'; }).join(""); }).join("");
+}
+function bpThumb(img, w, h){ if (!img) return '<div style="width:' + w + 'px;height:' + h + 'px;flex:0 0 ' + w + 'px;border:1px dashed #999;border-radius:8px"></div>'; const c = document.createElement("canvas"), r = Math.min(1, 160 / Math.max(img.width, img.height)); c.width = img.width * r; c.height = img.height * r; c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); return '<img src="' + c.toDataURL("image/jpeg", .5) + '" style="width:' + w + 'px;height:' + h + 'px;flex:0 0 ' + w + 'px;object-fit:contain;background:#222;border-radius:8px">'; }
+async function bpLoadPays(){
+  for (const g of CUR.pays) { if (!g.file || bpPI.has(g.id) || bpLoading.has(g.id)) continue;
+    const bc = bpBC.get(g.file.id); if (bc) { bpPI.set(g.id, bc); continue; }
+    bpLoading.add(g.id);
+    try { const r = await poLoadImg(g.file); if (r && r.img) { const c = document.createElement("canvas"), k = Math.min(1, 1400 / Math.max(r.img.width, r.img.height)); c.width = r.img.width * k; c.height = r.img.height * k; c.getContext("2d").drawImage(r.img, 0, 0, c.width, c.height); bpPI.set(g.id, { img: c, cov: false, fileId: g.file.id }); } } catch (e) { console.error(e); }
+    bpLoading.delete(g.id); if ($("bpQ")) bpUi(false);
+  }
+}
+function bpUi(full){
+  if (!$("bpQ")) return; bpModel();
+  if (!bp.csTouched) { const c = (CUR.sel.length ? (orders.find((o) => o.orderNo === CUR.sel[0].no) || {}).customer : null) || {}; bp.cs = [c.city, c.state].filter(Boolean).join(" "); $("bpCs").value = bp.cs; }
+  const cs = curSt();
+  $("bpSt").innerHTML = BP_ST.map((s) => '<button type="button" class="small" data-bs="' + s[0] + '" style="margin:0 6px 6px 0;' + (cs === s[0] ? "background:#02c3a3;color:#00110e;font-weight:700" : "") + '">' + s[1] + '</button>').join("") + '<button type="button" class="small" data-bs="auto" style="margin:0 6px 6px 0;border-style:dashed">' + (bp.stAuto ? "✔ " : "") + 'Choose for me</button>';
+  $("bpAuto").textContent = bp.stAuto ? "Chosen from the payments: " + inr(CUR.paid) + " paid of " + inr(CUR.total) + "." : "You chose this yourself.";
+  if (full) $("bpOrd").innerHTML = bpResults();
+  $("bpPays").innerHTML = !CUR.sel.length ? '<p class="hint">Tick an order above first.</p>' : (CUR.pays.length ? CUR.pays.map((g) => { const os = Object.keys(g.sh);
+    return '<div style="display:flex;gap:10px;align-items:flex-start;border-top:1px solid #ccc;padding:8px 0">' + bpThumb(g.img, 54, 96) + '<div style="flex:1"><b>' + esc(g.lab) + ' ' + inr(g.amt) + '</b> &middot; ' + esc(fmtDate(g.date)) + '<br><small>' + esc(g.mode) + (g.id.indexOf("R-") === 0 ? " &middot; " + esc(g.id) : "") + ' &middot; ' + os.map(esc).join(", ") + (os.length > 1 || (g.tot > 0 && Math.abs(g.tot - g.share) > 0.5) ? " &middot; one payment shared" : "") + '</small><br>' +
+      (g.img ? '<button type="button" class="small" data-bce="p|' + esc(g.id) + '">' + (g.cov ? "Cover more" : "Cover private parts") + '</button> ' + (g.cov ? '<b style="color:#0f7a4f">✔ covered</b>' : '<b style="color:#c92a2a">not covered yet</b>') : (g.file ? '<small>Loading screenshot...</small>' : '<small>No screenshot was saved with this payment.</small>')) +
+      '<br><label class="small" style="display:inline-block;margin-top:4px;text-decoration:underline;font-weight:700">' + (g.has ? "Change screenshot" : "+ Add screenshot") + '<input type="file" accept="image/*" data-bf="p|' + esc(g.id) + '" hidden></label></div></div>'; }).join("") : '<p class="hint">No payment is saved on these orders yet, so the post will say Booked. Save the payment on the order first (or use Split one payment), then come back.</p>');
+  $("bpLots").innerHTML = CUR.lots.length ? CUR.lots.map((l) => '<div style="display:flex;gap:10px;align-items:flex-start;border-top:1px solid #ccc;padding:8px 0">' + bpThumb(l.img, 54, 96) + '<div style="flex:1"><b>Lot ' + esc(l.lot) + '</b> &middot; ' + esc(l.name) + ' ' + esc(l.q) + ' ' + esc(l.unit) + '<br><small>' + esc(l.o) + '</small><br><label class="small" style="display:inline-block;margin:4px 12px 0 0;text-decoration:underline;font-weight:700">' + (l.img ? "Change screenshot" : "+ Add order screenshot") + '<input type="file" accept="image/*" data-bf="l|' + esc(l.key) + '" hidden></label>' + (l.img ? '<button type="button" class="small" data-bce="l|' + esc(l.key) + '">' + (l.cov ? "Cover more" : "Cover private parts") + '</button><br>' + (l.cov ? '<b style="color:#0f7a4f">✔ covered</b>' : '<b style="color:#c92a2a">not covered yet</b>') : '<br><small>No picture yet. The picture will show a plain tile with the lot details.</small>') + '</div></div>').join("") : '<p class="hint">Tick an order above first.</p>';
+  $("bpCap").value = bpText();
+  const cv = $("bpCv"); if (CUR.lots.length) { cv.style.display = "block"; bpDraw(); } else cv.style.display = "none";
+  bpLoadPays();
+}
+function bpDraw(){ draw(); }
+function bpScreenHtml(){
+  return '<h2 style="margin:.2rem 0">Booking post</h2><p class="hint">Make one picture and text for a customer’s booking or payment. Find the orders, tick them, add the lot screenshots, cover the private parts, then save the picture.</p>'
+  + '<label for="bpQ" style="font-weight:700">1. Find the customer or order</label><input id="bpQ" type="search" autocomplete="off" placeholder="Customer name, mobile number, lot number or order number" value="' + esc(bp.q) + '">'
+  + '<div style="margin:6px 0"><button type="button" class="small" data-bv="open">Open orders (balance due)</button> <button type="button" class="small" data-bv="all">All orders</button></div><p class="hint" id="bpQn"></p><div id="bpOrd"></div><p class="hint" id="bpOmsg" style="color:#b3261e"></p>'
+  + '<p class="hint">Tick the orders this post is for. One post is for one customer. Payments saved on those orders are pulled in by themselves, oldest first, so a later payment shows the earlier ones too.</p>'
+  + '<label style="font-weight:700;margin-top:10px">2. Payments found (the main pictures)</label><div id="bpPays"></div>'
+  + '<label style="font-weight:700;margin-top:10px">3. Order screenshots (lot booked)</label><div id="bpLots"></div>'
+  + '<label style="font-weight:700;margin-top:10px">4. What happened</label><div id="bpSt"></div><p class="hint" id="bpAuto"></p><label for="bpCs" style="font-weight:700">Customer city and state</label><input id="bpCs" value="' + esc(bp.cs) + '"><label class="chk" style="display:flex;gap:8px;margin-top:8px"><input type="checkbox" id="bpAmts" checked><span>Show amounts and the balance on the picture</span></label>'
+  + '<label for="bpCap" style="font-weight:700;margin-top:10px">5. Your text</label><textarea id="bpCap" readonly style="min-height:170px"></textarea><button class="docbtn alt" type="button" id="bpCopy">Copy text</button>'
+  + '<label style="font-weight:700;margin-top:10px">6. Your picture</label><canvas id="bpCv" style="width:100%;max-width:340px;display:none;margin:8px auto;border:1px solid #888;border-radius:8px"></canvas>'
+  + '<label class="chk" style="display:flex;gap:8px;margin-top:8px"><input type="checkbox" id="bpSure"><span>I checked every picture and covered the private parts (UPI ID, phone number, reference number, names).</span></label><button class="docbtn" type="button" id="bpSave">Save picture to phone</button><p class="hint" id="bpMsg"></p>'
+  + '<div id="bpEd" style="position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:50;display:none;overflow:auto;padding:12px"><div style="background:#fff;color:#111;border-radius:14px;padding:12px;max-width:420px;margin:0 auto"><b>Cover private parts</b><p class="hint">Swipe your finger over anything private. It turns black. Once covered it is remembered until you close this page.</p><canvas id="bpEc" style="width:100%;display:block;border:1px solid #888;border-radius:8px;touch-action:none;background:#fff"></canvas>'
+  + '<div style="margin-top:6px"><button class="small" type="button" data-bb="14">Small</button> <button class="small" type="button" data-bb="30">Medium</button> <button class="small" type="button" data-bb="56">Big</button> <button class="small" type="button" id="bpEu">Undo</button> <button class="small" type="button" id="bpEr">Start again</button></div><button class="docbtn" type="button" id="bpEd1">Done, use this picture</button><button class="docbtn alt" type="button" id="bpEx">Cancel</button></div></div>';
+}
+function bpOpen(){ bp.msg = ""; $("detailBody").innerHTML = bpScreenHtml(); bpUi(true); }
+let bpT = null, bpSt2 = [], bpB = 56, bpDown = false, bpLast = [0, 0];
+function bpOpenEd(key){
+  const [k, id] = [key.slice(0, 1), key.slice(2)]; bpT = k === "l" ? bpLI.get(id) : bpPI.get(id); if (!bpT || !bpT.img) return;
+  const ec = $("bpEc"), ex = ec.getContext("2d"); ec.width = bpT.img.width; ec.height = bpT.img.height; ec.style.width = Math.min(380, window.innerWidth - 56) + "px"; ex.drawImage(bpT.img, 0, 0); bpSt2 = []; $("bpEd").style.display = "block";
+}
+const bpPos = (e) => { const ec = $("bpEc"), r = ec.getBoundingClientRect(); return [(e.clientX - r.left) * ec.width / r.width, (e.clientY - r.top) * ec.height / r.height]; };
+const bpPen = () => bpB * $("bpEc").width / parseFloat($("bpEc").style.width);
+document.addEventListener("pointerdown", (e) => { if (!e.target || e.target.id !== "bpEc") return; e.preventDefault(); const ec = e.target, ex = ec.getContext("2d"); bpSt2.push(ex.getImageData(0, 0, ec.width, ec.height)); bpDown = true; const [a, b] = bpPos(e); bpLast = [a, b]; ex.fillStyle = "#000"; ex.strokeStyle = "#000"; ex.lineCap = "round"; ex.beginPath(); ex.arc(a, b, bpPen() / 2, 0, 7); ex.fill(); try { ec.setPointerCapture(e.pointerId); } catch (x) {} });
+document.addEventListener("pointermove", (e) => { if (!bpDown || !e.target || e.target.id !== "bpEc") return; const ex = e.target.getContext("2d"), [a, b] = bpPos(e); ex.lineWidth = bpPen(); ex.beginPath(); ex.moveTo(bpLast[0], bpLast[1]); ex.lineTo(a, b); ex.stroke(); bpLast = [a, b]; });
+["pointerup", "pointercancel"].forEach((n) => document.addEventListener(n, () => { bpDown = false; }));
+function bpLoadFile(file, cb){ const im = new Image(), u = URL.createObjectURL(file); im.onload = () => { const c = document.createElement("canvas"), r = Math.min(1, 1400 / Math.max(im.width, im.height)); c.width = im.width * r; c.height = im.height * r; c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(u); cb(c); }; im.onerror = () => { URL.revokeObjectURL(u); $("bpMsg").textContent = "That picture could not be opened. Try another one."; }; im.src = u; }
+document.addEventListener("click", async (e) => {
+  const t = e.target; if (!t || !t.closest || !$("bpQ")) return; const b = t.closest("button,[data-bce]") || t;
+  if (b.getAttribute("data-bv")) { bp.view = b.getAttribute("data-bv"); $("bpOrd").innerHTML = bpResults(); return; }
+  if (b.getAttribute("data-bs")) { const v = b.getAttribute("data-bs"); if (v === "auto") bp.stAuto = true; else { bp.stAuto = false; bp.st = v; } bpUi(false); return; }
+  if (b.getAttribute("data-bce")) { bpOpenEd(b.getAttribute("data-bce")); return; }
+  if (b.getAttribute("data-bb")) { bpB = +b.getAttribute("data-bb"); return; }
+  if (b.id === "bpEu") { const s = bpSt2.pop(); if (s) $("bpEc").getContext("2d").putImageData(s, 0, 0); return; }
+  if (b.id === "bpEr") { bpSt2 = []; $("bpEc").getContext("2d").drawImage(bpT.orig || bpT.img, 0, 0); return; }
+  if (b.id === "bpEx") { $("bpEd").style.display = "none"; return; }
+  if (b.id === "bpEd1") { const ec = $("bpEc"), o = document.createElement("canvas"); o.width = ec.width; o.height = ec.height; o.getContext("2d").drawImage(ec, 0, 0); if (!bpT.orig) bpT.orig = bpT.img; bpT.img = o; bpT.cov = true; if (bpT.fileId) bpBC.set(bpT.fileId, bpT); $("bpEd").style.display = "none"; bpUi(true); return; }
+  if (b.id === "bpCopy") { const tx = bpText(); let ok = false; try { await navigator.clipboard.writeText(tx); ok = true; } catch (e1) { try { $("bpCap").select(); ok = document.execCommand("copy"); } catch (e2) { ok = false; } } $("bpMsg").textContent = ok ? "Copied. Paste it under the picture." : "Press and hold the text, then tap Copy."; return; }
+  if (b.id === "bpSave") {
+    bpModel(); const un = CUR.pays.filter((g) => g.img && !g.cov).length + CUR.lots.filter((l) => l.img && !l.cov).length, m = $("bpMsg");
+    if (!CUR.lots.length) { m.textContent = "Tick an order first."; return; }
+    if (!$("bpSure").checked) { m.textContent = "Tick the box first. Check every picture."; return; }
+    if (un) { m.textContent = un + " picture(s) are not covered yet. Tap Cover private parts on each one first."; return; }
+    bpDraw(); $("bpCv").toBlob((bl) => { if (!bl) { m.textContent = "Could not make the picture. Try again."; return; } const a = document.createElement("a"), u = URL.createObjectURL(bl); a.href = u; a.download = "AK-booking-" + (CUR.lots[0].lot || CUR.lots[0].o).replace(/\s+/g, "") + ".png"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); m.textContent = "Saved. Check your Downloads or Photos. Now copy the text and post both."; }, "image/png");
+  }
+});
+document.addEventListener("change", (e) => {
+  const t = e.target; if (!t || !$("bpQ")) return;
+  const o = t.getAttribute && t.getAttribute("data-bo");
+  if (o) { const ord = orders.find((x) => x.orderNo === o); if (t.checked) { const other = orders.find((x) => bp.sel.has(x.orderNo) && groupKeyOf(x) !== groupKeyOf(ord)); if (other) { t.checked = false; $("bpOmsg").textContent = "This order is for a different customer than " + other.orderNo + ". One post is for one customer. Untick the other orders first."; return; } bp.sel.add(o); } else bp.sel.delete(o); $("bpOmsg").textContent = ""; bp.csTouched = false; bpUi(true); return; }
+  const f = t.getAttribute && t.getAttribute("data-bf");
+  if (f && t.files && t.files[0]) { const k = f.slice(0, 1), id = f.slice(2); bpLoadFile(t.files[0], (c) => { const en = { img: c, cov: false, orig: null }; if (k === "l") bpLI.set(id, en); else bpPI.set(id, en); bpUi(true); }); return; }
+  if (t.id === "bpAmts") bpUi(false);
+});
+document.addEventListener("input", (e) => { const t = e.target; if (!t || !$("bpQ")) return; if (t.id === "bpQ") { bp.q = t.value; $("bpOrd").innerHTML = bpResults(); } if (t.id === "bpCs") { bp.cs = t.value; bp.csTouched = true; $("bpCap").value = bpText(); bpDraw(); } });
+
+window.bpTileHtml=bpTileHtml;window.bpOpen=bpOpen;
+})();
 window.__ordersReady = true;
 </script>
 </body>
