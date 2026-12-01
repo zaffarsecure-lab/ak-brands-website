@@ -2730,7 +2730,7 @@ function renderTiles(){
   const t = (kind, a, b, cls) => '<button type="button" class="tile ' + (cls || "") + '" data-tile="' + kind + '"><small>' + a + '</small><b>' + b + '</b><span class="go">Tap to see details</span></button>';
   const infos = live.map((o) => pendingInfo(o)), need = infos.filter((p) => p.pending > 0), onTime = infos.filter((p) => p.waiting).length, proofs = need.reduce((a, p) => a + p.proofs, 0);
   const tp = '<button type="button" class="tile wide ' + (need.length ? "alert" : "good") + '" data-tile="pending"><small>Action pending</small><b>' + (need.length ? need.length + (need.length === 1 ? " order needs action" : " orders need action") : "Nothing needs action") + '</b><span class="go">' + (need.length ? proofs + (proofs === 1 ? " proof" : " proofs") + " missing" + (onTime ? ", " + onTime + " in transit on schedule" : "") + ". Tap to see" : (onTime ? onTime + " in transit, on schedule. Tap to see" : "Tap to see details")) + '</span></button>';
-  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + (window.bpTileHtml ? window.bpTileHtml() : "") + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
+  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + (window.bpTileHtml ? window.bpTileHtml() : "") + (window.lrTileHtml ? window.lrTileHtml() : "") + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
 }
 /* tap a tile: groups, then orders, then the order itself */
 let lastDetail = "";
@@ -2777,6 +2777,7 @@ function showDetail(kind){
   else if (kind === "expenses") $("detailBody").innerHTML = expScreenHtml();
   else if (kind === "backup") $("detailBody").innerHTML = bakScreenHtml();
   else if (kind === "bpost") { window.bpOpen(); }
+  else if (kind === "lrmsg") { window.lrOpen(); }
   else if (kind === "vframe") { vfSt.lots = []; vfSt.on = []; vfSt.msg = ""; $("detailBody").innerHTML = vfScreenHtml(); }
   else if (kind === "receipts") $("detailBody").innerHTML = receiptsScreenHtml();
   else if (kind.indexOf("rcpt:") === 0) $("detailBody").innerHTML = receiptDetailHtml(kind.slice(5));
@@ -4275,6 +4276,106 @@ document.addEventListener("change", (e) => {
 document.addEventListener("input", (e) => { const t = e.target; if (!t || !$("bpQ")) return; if (t.id === "bpQ") { bp.q = t.value; $("bpOrd").innerHTML = bpResults(); } if (t.id === "bpCs") { bp.cs = t.value; bp.csTouched = true; $("bpCap").value = bpText(); bpDraw(); } });
 
 window.bpTileHtml=bpTileHtml;window.bpOpen=bpOpen;
+})();
+(function(){
+/* ---------- LR message: one LR with several orders, message per customer, LR copy pulled from the orders ---------- */
+const lrTileHtml = () => '<button type="button" class="tile wide" data-tile="lrmsg"><small>LR message</small><b>LR copy and message for customers</b><span class="go">Paste an LR or order number. Tap to open</span></button>';
+const S = { q: "", who: "", par: {}, tp: "", tpTouched: false, wt: "", pl: true, tl: false, files: [], msg: "" };
+const IMG = new Map(), BC = new Map(), LOAD = new Set();
+const lrOf = (o) => String((o.delivery || {}).lr || "").trim();
+const isLrFile = (f) => f && (f.kind === "bilty" || f.section === "s4");
+function lrFind(){
+  const toks = Array.from(new Set(S.q.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))), lrs = new Set(), nos = [], bad = [];
+  toks.forEach((t) => { const T = t.toLowerCase(); const byLr = orders.filter((o) => lrOf(o) && lrOf(o).toLowerCase() === T);
+    if (byLr.length) { lrs.add(T); return; }
+    const m = (typeof vfMatch === "function") ? vfMatch(t) : null; if (m && m.o) { nos.push(m.o); if (lrOf(m.o)) lrs.add(lrOf(m.o).toLowerCase()); } else if (m && m.many) bad.push(t + " (type the full number)"); else bad.push(t); });
+  let grp = orders.filter((o) => o.status !== "Cancelled" && lrOf(o) && lrs.has(lrOf(o).toLowerCase()));
+  nos.forEach((o) => { if (grp.indexOf(o) < 0) grp.push(o); });
+  return { grp, bad, lr: lrs.size === 1 ? Array.from(lrs)[0] : "" };
+}
+function lrModel(){
+  const r = lrFind(), grp = r.grp, names = {}, byC = {};
+  grp.forEach((o) => { const k = groupKeyOf(o); (byC[k] = byC[k] || { key: k, name: (o.customer.name || o.customer.firm || prettyPhone(o.customer.phone) || "No name"), os: [] }).os.push(o); });
+  const cs = Object.values(byC); if (!cs.some((c) => c.key === S.who)) S.who = cs.length ? cs[0].key : "";
+  const cur = byC[S.who], lots = [];
+  if (cur) cur.os.forEach((o) => (o.items || []).forEach((it, j) => { if (!(it.name || "").trim() && !(it.lotNo || "").trim()) return; const u = String(it.unit || "Pieces").trim(); lots.push({ key: o.orderNo + "|" + j, o: o.orderNo, lot: String(it.lotNo || "").trim(), name: plain(it.name || "").trim(), q: String(it.qty || "").trim(), unit: u.charAt(0).toUpperCase() + u.slice(1) }); }));
+  const seen = new Set(), files = []; grp.forEach((o) => (o.files || []).filter(isLrFile).forEach((f) => { if (seen.has(f.id)) return; seen.add(f.id); files.push(Object.assign({ from: o.orderNo }, f)); }));
+  const d = grp.length ? (grp[0].delivery || {}) : {}, ti = grp.length ? trackInfo(grp[0]) : { url: "" };
+  return { grp, bad: r.bad, cs, cur, lots, files, transport: String(d.transporter || "").trim(), lr: String(d.lr || "").trim(), track: ti.url || "" };
+}
+let M = null;
+function lrText(){
+  if (!M || !M.cur || !M.lots.length) return "";
+  let m = "*LR copy attached*\n" + (M.transport ? "Transport - " + M.transport + "\n" : "") + (M.lr ? "LR No - " + M.lr + "\n" : "") + "\n";
+  m += M.lots.map((l) => pvLine({ lot: l.lot, name: l.name, qty: l.q, unit: l.unit }) + (S.pl && +S.par[l.key] > 0 ? " - " + (+S.par[l.key]) + " Parcel" + (+S.par[l.key] > 1 ? "s" : "") : "")).join("\n");
+  const auto = M.lots.reduce((a, l) => a + (+S.par[l.key] || 0), 0), tp = +S.tp || auto;
+  if (tp > 0) m += "\n\nTotal " + tp + " Parcel" + (tp > 1 ? "s" : "");
+  if (+S.wt > 0) m += (tp > 0 ? "\n" : "\n\n") + "Total weight " + S.wt + " Kg";
+  if (S.tl && M.track) m += "\n\nTrack your parcel:\n" + M.track;
+  return m + "\n\nThanks for trusting\nAK Brands Marketing©";
+}
+function thumb(img){ if (!img) return ""; const c = document.createElement("canvas"), r = Math.min(1, 200 / Math.max(img.width, img.height)); c.width = img.width * r; c.height = img.height * r; c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); return '<img src="' + c.toDataURL("image/jpeg", .5) + '" style="width:90px;height:auto;max-height:130px;object-fit:contain;background:#222;border-radius:8px;flex:0 0 90px">'; }
+async function lrLoad(){
+  for (const f of M.files) { if (!/^image\//.test(f.mime || "") || IMG.has(f.id) || LOAD.has(f.id)) continue;
+    const bc = BC.get(f.id); if (bc) { IMG.set(f.id, bc); continue; } LOAD.add(f.id);
+    try { const r = await poLoadImg(f); if (r && r.img) { const c = document.createElement("canvas"), k = Math.min(1, 1600 / Math.max(r.img.width, r.img.height)); c.width = r.img.width * k; c.height = r.img.height * k; c.getContext("2d").drawImage(r.img, 0, 0, c.width, c.height); IMG.set(f.id, { img: c, cov: false, id: f.id }); } } catch (e) { console.error(e); }
+    LOAD.delete(f.id); if ($("lrQ")) lrUi(false);
+  }
+}
+function lrUi(full){
+  if (!$("lrQ")) return; M = lrModel();
+  $("lrFound").textContent = M.grp.length ? "LR " + (M.lr || "-") + (M.transport ? " · " + M.transport : "") + " · " + M.grp.length + (M.grp.length === 1 ? " order" : " orders") + " · " + M.cs.length + (M.cs.length === 1 ? " customer" : " customers") + (M.bad.length ? ". Not found: " + M.bad.join(", ") : "") : (S.q.trim() ? "Nothing found. Check the LR or order number." + (M.bad.length ? " Not found: " + M.bad.join(", ") : "") : "Type an LR number or an order number.");
+  $("lrFiles").innerHTML = !M.grp.length ? "" : (M.files.length ? M.files.map((f) => { const e = IMG.get(f.id), isImg = /^image\//.test(f.mime || "");
+    return '<div style="display:flex;gap:10px;align-items:flex-start;border-top:1px solid #ccc;padding:8px 0">' + (e ? thumb(e.img) : "") + '<div style="flex:1"><b>' + esc(f.label || "LR copy") + '</b><br><small>on ' + esc(f.from) + '</small><br>' +
+      (isImg ? (e ? '<button type="button" class="small" data-lce="' + esc(f.id) + '">' + (e.cov ? "Cover more" : "Cover supplier details") + '</button> ' + (e.cov ? '<b style="color:#0f7a4f">✔ covered</b>' : '<b style="color:#c92a2a">not covered yet</b>') + '<br><button type="button" class="small" data-lsv="' + esc(f.id) + '" style="margin-top:4px">Save this picture to phone</button>' : "<small>Loading...</small>") : '<small>This is a PDF. It cannot be covered here. Open it from the order, check it, and send it only if it shows no supplier details.</small><br><button type="button" class="small" data-lop="' + esc(f.id) + '">Open PDF</button>') + '</div></div>'; }).join("") : '<p class="hint">No LR copy is attached on these orders. Open an order, section 4 (Delivery) or 7d, and attach the Bilty / LR copy, then come back.</p>');
+  $("lrCust").innerHTML = M.cs.map((c) => '<button type="button" class="small" data-lw="' + esc(c.key) + '" style="margin:0 6px 6px 0;' + (c.key === S.who ? "background:#02c3a3;color:#00110e;font-weight:700" : "") + '">' + esc(c.name) + '</button>').join("") + (M.cur ? '<p class="hint">' + M.cur.os.map((o) => esc(o.orderNo)).join(", ") + ' on this LR for ' + esc(M.cur.name) + '.' + (M.cs.length > 1 ? " Each customer gets their own message. The same LR copy goes to all." : "") + '</p>' : "");
+  $("lrLots").innerHTML = M.lots.length ? M.lots.map((l) => '<div style="display:flex;gap:8px;align-items:center;border-top:1px solid #ccc;padding:6px 0"><span style="flex:1"><b>Lot ' + esc(l.lot) + '</b> &middot; ' + esc(l.name) + ' ' + esc(l.q) + ' ' + esc(l.unit) + '</span><input type="number" min="0" data-lp="' + esc(l.key) + '" value="' + esc(S.par[l.key] || "") + '" placeholder="Parcels" style="width:84px"></div>').join("") : '<p class="hint">Find an LR first.</p>';
+  const auto = M.lots.reduce((a, l) => a + (+S.par[l.key] || 0), 0); if (!S.tpTouched) $("lrTp").value = auto || "";
+  $("lrTlRow").style.display = M.track ? "flex" : "none";
+  $("lrMsg").value = lrText(); lrLoad();
+}
+function lrOpen(){ S.msg = ""; $("detailBody").innerHTML = lrScreen(); lrUi(true); }
+function lrScreen(){
+  return '<h2 style="margin:.2rem 0">LR message</h2><p class="hint">Paste an LR number or an order number. Every order on that LR is found, with the LR copy already attached on them.</p>'
+  + '<label for="lrQ" style="font-weight:700">1. Find the LR</label><input id="lrQ" type="search" autocomplete="off" placeholder="LR number or order number" value="' + esc(S.q) + '"><p class="hint" id="lrFound"></p>'
+  + '<label style="font-weight:700;margin-top:10px">2. LR copy (pulled from the orders)</label><div id="lrFiles"></div>'
+  + '<label style="font-weight:700;margin-top:10px">3. Who is this message for</label><div id="lrCust"></div>'
+  + '<label style="font-weight:700;margin-top:10px">4. Lots and parcels (optional)</label><div id="lrLots"></div><div style="display:flex;gap:8px;align-items:center;border-top:1px solid #ccc;padding:6px 0"><b style="flex:1">Total parcels</b><input id="lrTp" type="number" min="0" placeholder="auto" style="width:84px"></div>'
+  + '<label for="lrWt" style="font-weight:700">Total weight in Kg (optional)</label><input id="lrWt" type="number" min="0" placeholder="e.g. 85" value="' + esc(S.wt) + '">'
+  + '<label class="chk" style="display:flex;gap:8px;margin-top:8px"><input type="checkbox" id="lrPl"' + (S.pl ? " checked" : "") + '><span>Show parcels against each lot</span></label><label class="chk" id="lrTlRow" style="display:none;gap:8px;margin-top:8px"><input type="checkbox" id="lrTl"' + (S.tl ? " checked" : "") + '><span>Add the Track your parcel link</span></label>'
+  + '<label for="lrMsg" style="font-weight:700;margin-top:10px">5. Your message</label><textarea id="lrMsg" readonly style="min-height:200px"></textarea><button class="docbtn alt" type="button" id="lrCopy">Copy text</button>'
+  + '<label class="chk" style="display:flex;gap:8px;margin-top:10px"><input type="checkbox" id="lrSure"><span>I checked the LR copy. Supplier name, address and phone are covered.</span></label><p class="hint" id="lrNote">Then in WhatsApp attach the covered picture and paste the text.</p><p class="hint" id="lrMsgOut"></p>'
+  + '<div id="lrEd" style="position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:50;display:none;overflow:auto;padding:12px"><div style="background:#fff;color:#111;border-radius:14px;padding:12px;max-width:420px;margin:0 auto"><b>Cover supplier details</b><p class="hint">Swipe your finger over the supplier (consignor) name, address, phone and GST. It turns black.</p><canvas id="lrEc" style="width:100%;display:block;border:1px solid #888;border-radius:8px;touch-action:none;background:#fff"></canvas>'
+  + '<div style="margin-top:6px"><button class="small" type="button" data-lb="14">Small</button> <button class="small" type="button" data-lb="30">Medium</button> <button class="small" type="button" data-lb="56">Big</button> <button class="small" type="button" id="lrEu">Undo</button> <button class="small" type="button" id="lrEr">Start again</button></div><button class="docbtn" type="button" id="lrEd1">Done, use this picture</button><button class="docbtn alt" type="button" id="lrEx">Cancel</button></div></div>';
+}
+let T = null, ST = [], B = 56, DN = false, LP = [0, 0];
+const pos = (e) => { const c = $("lrEc"), r = c.getBoundingClientRect(); return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height]; };
+const pen = () => B * $("lrEc").width / parseFloat($("lrEc").style.width);
+document.addEventListener("pointerdown", (e) => { if (!e.target || e.target.id !== "lrEc") return; e.preventDefault(); const c = e.target, x = c.getContext("2d"); ST.push(x.getImageData(0, 0, c.width, c.height)); DN = true; const [a, b] = pos(e); LP = [a, b]; x.fillStyle = "#000"; x.strokeStyle = "#000"; x.lineCap = "round"; x.beginPath(); x.arc(a, b, pen() / 2, 0, 7); x.fill(); try { c.setPointerCapture(e.pointerId); } catch (z) {} });
+document.addEventListener("pointermove", (e) => { if (!DN || !e.target || e.target.id !== "lrEc") return; const x = e.target.getContext("2d"), [a, b] = pos(e); x.lineWidth = pen(); x.beginPath(); x.moveTo(LP[0], LP[1]); x.lineTo(a, b); x.stroke(); LP = [a, b]; });
+["pointerup", "pointercancel"].forEach((n) => document.addEventListener(n, () => { DN = false; }));
+document.addEventListener("click", async (e) => {
+  const t = e.target; if (!t || !t.closest || !$("lrQ")) return; const b = t.closest("button") || t, g = (k) => b.getAttribute && b.getAttribute(k), out = $("lrMsgOut");
+  if (g("data-lw")) { S.who = g("data-lw"); S.tpTouched = false; lrUi(false); return; }
+  if (g("data-lce")) { T = IMG.get(g("data-lce")); if (!T) return; const c = $("lrEc"); c.width = T.img.width; c.height = T.img.height; c.style.width = Math.min(380, window.innerWidth - 56) + "px"; c.getContext("2d").drawImage(T.img, 0, 0); ST = []; $("lrEd").style.display = "block"; return; }
+  if (g("data-lb")) { B = +g("data-lb"); return; }
+  if (b.id === "lrEu") { const s = ST.pop(); if (s) $("lrEc").getContext("2d").putImageData(s, 0, 0); return; }
+  if (b.id === "lrEr") { ST = []; $("lrEc").getContext("2d").drawImage(T.orig || T.img, 0, 0); return; }
+  if (b.id === "lrEx") { $("lrEd").style.display = "none"; return; }
+  if (b.id === "lrEd1") { const c = $("lrEc"), o = document.createElement("canvas"); o.width = c.width; o.height = c.height; o.getContext("2d").drawImage(c, 0, 0); if (!T.orig) T.orig = T.img; T.img = o; T.cov = true; BC.set(T.id, T); $("lrEd").style.display = "none"; lrUi(false); return; }
+  if (g("data-lop")) { const f = M.files.find((x) => x.id === g("data-lop")); if (f) { try { await viewFileEntry(f); } catch (err) { console.error(err); out.textContent = "The PDF could not be opened. Try again."; } } return; }
+  if (b.id === "lrCopy") { const tx = lrText(); let ok = false; try { await navigator.clipboard.writeText(tx); ok = true; } catch (e1) { try { $("lrMsg").select(); ok = document.execCommand("copy"); } catch (e2) { ok = false; } } out.textContent = ok ? "Copied. Paste it with the picture in WhatsApp." : "Press and hold the text, then tap Copy."; return; }
+  if (g("data-lsv")) { const en = IMG.get(g("data-lsv")); if (!en) return;
+    if (!$("lrSure").checked) { out.textContent = "Tick the box first. Check the LR copy."; return; } if (!en.cov) { out.textContent = "Cover the supplier details first. Tap Cover supplier details on this picture."; return; }
+    en.img.toBlob((bl) => { if (!bl) { out.textContent = "Could not make the picture. Try again."; return; } const a = document.createElement("a"), u = URL.createObjectURL(bl); a.href = u; a.download = "AK-LR-" + (M.lr || "copy").replace(/[^\w-]+/g, "") + ".jpg"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); out.textContent = "Saved. Check your Downloads or Photos. Attach it in WhatsApp and paste the text."; }, "image/jpeg", .9); return; }
+});
+document.addEventListener("input", (e) => { const t = e.target; if (!t || !$("lrQ")) return;
+  if (t.id === "lrQ") { S.q = t.value; S.tpTouched = false; lrUi(false); return; }
+  if (t.getAttribute("data-lp")) { S.par[t.getAttribute("data-lp")] = t.value; S.tpTouched = false; const a = M.lots.reduce((s, l) => s + (+S.par[l.key] || 0), 0); $("lrTp").value = a || ""; $("lrMsg").value = lrText(); return; }
+  if (t.id === "lrTp") { S.tpTouched = true; S.tp = t.value; $("lrMsg").value = lrText(); return; }
+  if (t.id === "lrWt") { S.wt = t.value; $("lrMsg").value = lrText(); } });
+document.addEventListener("change", (e) => { const t = e.target; if (!t || !$("lrQ")) return; if (t.id === "lrPl") { S.pl = t.checked; $("lrMsg").value = lrText(); } if (t.id === "lrTl") { S.tl = t.checked; $("lrMsg").value = lrText(); } });
+window.lrTileHtml = lrTileHtml; window.lrOpen = lrOpen;
 })();
 window.__ordersReady = true;
 </script>
