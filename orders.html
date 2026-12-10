@@ -2730,7 +2730,7 @@ function renderTiles(){
   const t = (kind, a, b, cls) => '<button type="button" class="tile ' + (cls || "") + '" data-tile="' + kind + '"><small>' + a + '</small><b>' + b + '</b><span class="go">Tap to see details</span></button>';
   const infos = live.map((o) => pendingInfo(o)), need = infos.filter((p) => p.pending > 0), onTime = infos.filter((p) => p.waiting).length, proofs = need.reduce((a, p) => a + p.proofs, 0);
   const tp = '<button type="button" class="tile wide ' + (need.length ? "alert" : "good") + '" data-tile="pending"><small>Action pending</small><b>' + (need.length ? need.length + (need.length === 1 ? " order needs action" : " orders need action") : "Nothing needs action") + '</b><span class="go">' + (need.length ? proofs + (proofs === 1 ? " proof" : " proofs") + " missing" + (onTime ? ", " + onTime + " in transit on schedule" : "") + ". Tap to see" : (onTime ? onTime + " in transit, on schedule. Tap to see" : "Tap to see details")) + '</span></button>';
-  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + (window.bpTileHtml ? window.bpTileHtml() : "") + (window.lrTileHtml ? window.lrTileHtml() : "") + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
+  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + (window.bpTileHtml ? window.bpTileHtml() : "") + (window.lrTileHtml ? window.lrTileHtml() : "") + (window.lmTileHtml ? window.lmTileHtml() : "") + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
 }
 /* tap a tile: groups, then orders, then the order itself */
 let lastDetail = "";
@@ -2778,6 +2778,7 @@ function showDetail(kind){
   else if (kind === "backup") $("detailBody").innerHTML = bakScreenHtml();
   else if (kind === "bpost") { window.bpOpen(); }
   else if (kind === "lrmsg") { window.lrOpen(); }
+  else if (kind === "lrmany") { window.lmOpen(); }
   else if (kind === "vframe") { vfSt.lots = []; vfSt.on = []; vfSt.msg = ""; $("detailBody").innerHTML = vfScreenHtml(); }
   else if (kind === "receipts") $("detailBody").innerHTML = receiptsScreenHtml();
   else if (kind.indexOf("rcpt:") === 0) $("detailBody").innerHTML = receiptDetailHtml(kind.slice(5));
@@ -3853,6 +3854,13 @@ async function nextOrderNo(){
 }
 const clean = (obj) => { const o = {}; Object.keys(obj).forEach((k) => { o[k] = typeof obj[k] === "string" ? obj[k].trim() : obj[k]; }); return o; };
 
+let viewWriteFailed = false;
+function saveWhy(err){ const c = String((err && (err.code || err.message)) || err); const k = c.toLowerCase();
+  if (k.indexOf("resource-exhausted") >= 0 || k.indexOf("quota") >= 0) return "Your free database limit for today is used up. It resets at about 1:30 pm India time. Nothing is lost. Try saving again after that.";
+  if (k.indexOf("permission-denied") >= 0) return "The database refused this save (permission denied). Log out, log in again, and try once more.";
+  if (k.indexOf("unavailable") >= 0 || k.indexOf("network") >= 0 || k.indexOf("offline") >= 0 || k.indexOf("deadline") >= 0) return "The internet dropped while saving. Check your connection and try again.";
+  if (k.indexOf("too large") >= 0 || k.indexOf("exceeds") >= 0 || k.indexOf("invalid-argument") >= 0) return "This order has too much data to save (probably large attached files). Remove a file and try again. Technical reason: " + c.slice(0, 120);
+  return "That did not save. Technical reason: " + c.slice(0, 140); }
 /* Saves the order and the customer. Returns the order number. */
 async function persistOrder(){
   const phone = normPhone(state.customer.phone);
@@ -3888,7 +3896,8 @@ async function persistOrder(){
   try { await syncStaff(state); } catch (e) { console.error(e); }
   try { await learnTracker(); } catch (e) { console.error(e); }
   try { await refreshCustomerView(phone); } catch (e) { console.error(e); }
-  if (state.viewToken) await setDoc(doc(db, "orderViews", state.viewToken), viewData());
+  viewWriteFailed = false;
+  if (state.viewToken) { try { await setDoc(doc(db, "orderViews", state.viewToken), viewData()); } catch (e) { console.error(e); viewWriteFailed = true; } }
   $("formTitle").textContent = "Order " + orderNo; $("delBtn").classList.remove("hidden");
   return orderNo;
 }
@@ -3908,10 +3917,10 @@ $("saveBtn").addEventListener("click", async () => {
   try {
     const orderNo = await persistOrder();
     await loadAll(false, orderNo); showList();
-    show($("listMsg"), "Order " + orderNo + " saved." + (learnedTracker ? " The " + learnedTracker + " tracking page is learned: new " + learnedTracker + " orders will link to it automatically." : ""), "ok");
+    show($("listMsg"), "Order " + orderNo + " saved." + (viewWriteFailed ? " The customer page link could not be refreshed this time. Use Refresh all customer pages later." : "") + (learnedTracker ? " The " + learnedTracker + " tracking page is learned: new " + learnedTracker + " orders will link to it automatically." : ""), "ok");
   } catch (err) {
     if (!(err instanceof UserError)) console.error(err);
-    show($("formMsg"), err instanceof UserError ? err.message : "That did not save. Check your connection, and check that the database rules were updated, then try again.", "err");
+    show($("formMsg"), err instanceof UserError ? err.message : saveWhy(err), "err");
   } finally { btn.disabled = false; }
 });
 
@@ -4377,6 +4386,166 @@ document.addEventListener("input", (e) => { const t = e.target; if (!t || !$("lr
 document.addEventListener("change", (e) => { const t = e.target; if (!t || !$("lrQ")) return; if (t.id === "lrPl") { S.pl = t.checked; $("lrMsg").value = lrText(); } if (t.id === "lrTl") { S.tl = t.checked; $("lrMsg").value = lrText(); } });
 window.lrTileHtml = lrTileHtml; window.lrOpen = lrOpen;
 })();
+(function(){
+/* ---------- LR for many orders: one customer, one LR, one LR copy, many orders ---------- */
+const lmTileHtml = () => '<button type="button" class="tile wide" data-tile="lrmany"><small>LR for many orders</small><b>One LR and LR copy for many orders</b><span class="go">Find the customer, tick the orders. Tap to open</span></button>';
+const FR_MODES = [["billed", "Added to customer's bill"], ["ours", "We pay (a gift)"], ["topay", "Customer pays at delivery"]];
+const blank = () => ({ view: "form", q: "", cust: "", sel: {}, par: {}, rep: {}, all: false, err: "", busy: false, prog: "", F: { tr: "", lr: "", an: "", ap: "", veh: "", eway: "", dd: todayISO(), ed: "", link: "", note: "" }, file: null, show: false, cover: true, fo: false, fr: { amt: "", mode: "billed", sp: "eq" }, res: null });
+let S = blank();
+const lrOf = (o) => String((o.delivery || {}).lr || "").trim();
+const isLrFile = (f) => f && (f.kind === "bilty" || f.section === "s4");
+const isOpen = (o) => ["Cancelled", "Delivered", "Closed"].indexOf(o.status) < 0;
+const nameOf = (o) => String(o.customer.name || o.customer.firm || "").trim() || prettyPhone(o.customer.phone) || "No name";
+const miss = (o) => { const d = o.delivery || {}, m = []; if (!lrOf(o)) m.push("LR number"); if (!(o.files || []).some(isLrFile)) m.push("LR copy"); if (!String(d.transporter || "").trim()) m.push("Transport"); if (!d.dispatchDate) m.push("Dispatch date"); return m; };
+const byNew = (a, b) => String(b.orderDate || "").localeCompare(String(a.orderDate || "")) || String(b.orderNo).localeCompare(String(a.orderNo));
+const lmFmt = (s) => { try { return fmtDate(s); } catch (e) { return s || "-"; } };
+function customers(){
+  const m = {}; orders.forEach((o) => { if (!o.customer) return; const k = groupKeyOf(o); (m[k] = m[k] || { key: k, name: nameOf(o), phone: o.customer.phone || "", city: o.customer.city || "", os: [], last: "" }).os.push(o); if ((o.orderDate || "") >= m[k].last) { m[k].last = o.orderDate || ""; m[k].name = nameOf(o); } });
+  return Object.values(m);
+}
+const need = (c) => c.os.filter((o) => isOpen(o) && miss(o).length).sort(byNew);
+const listFor = (c) => c.os.filter((o) => isOpen(o) && (S.all || miss(o).length)).sort(byNew);
+const curC = () => customers().find((c) => c.key === S.cust);
+const picked = () => { const c = curC(); return c ? c.os.filter((o) => S.sel[o.orderNo] && isOpen(o)).sort(byNew) : []; };
+const conflict = (o) => lrOf(o) && lrOf(o).toLowerCase() !== S.F.lr.trim().toLowerCase();
+const skipped = (o) => conflict(o) && S.rep[o.orderNo] === "keep";
+function shares(){
+  const a = Math.round(Number(S.fr.amt || 0)), ps = picked().filter((o) => !skipped(o)); if (!(a > 0) || !ps.length) return {};
+  const w = ps.map((o) => S.fr.sp === "par" ? (Number(S.par[o.orderNo] || 0) || 1) : 1), sw = w.reduce((x, y) => x + y, 0); let u = 0; const r = {};
+  ps.forEach((o, i) => { const v = i === ps.length - 1 ? a - u : Math.round(a * w[i] / sw); u += v; r[o.orderNo] = v; }); return r;
+}
+function find(){
+  const q = S.q.trim().toLowerCase().replace(/\s/g, ""), cs = customers(); if (!q) return cs.filter((c) => need(c).length).sort((a, b) => String(b.last).localeCompare(String(a.last))).slice(0, 8);
+  return cs.filter((c) => (c.name + c.phone + c.city).toLowerCase().replace(/\s/g, "").indexOf(q) >= 0 || c.os.some((o) => String(o.orderNo).toLowerCase().indexOf(q) >= 0 || (o.items || []).some((it) => String(it.lotNo || "").toLowerCase().indexOf(q) >= 0))).sort((a, b) => String(b.last).localeCompare(String(a.last))).slice(0, 12);
+}
+const prodOf = (o) => { const it = (o.items || []).find((x) => (x.name || "").trim()); return it ? plain(it.name).trim().slice(0, 30) : "Order"; };
+const lotOf = (o) => (o.items || []).map((x) => String(x.lotNo || "").trim()).filter(Boolean).slice(0, 3).join(", ");
+const BS = "border:1px solid #ccc;border-radius:12px;padding:10px;margin-top:8px;";
+const chip = (t, w) => '<span style="display:inline-block;font-size:11px;border:1px solid ' + (w ? "#b45309" : "#aaa") + ';color:' + (w ? "#b45309" : "inherit") + ';border-radius:99px;padding:1px 8px;margin:2px 4px 0 0">' + esc(t) + '</span>';
+const lbl = (t) => '<label style="display:block;font-weight:700;font-size:13px;margin:10px 0 3px">' + t + '</label>';
+const fld = (k, l, ph, t) => lbl(l) + '<input data-lmf="' + k + '"' + (t ? ' type="' + t + '"' : "") + ' value="' + esc(S.F[k]) + '" placeholder="' + esc(ph || "") + '" style="width:100%;box-sizing:border-box">';
+const btn = (a, t, alt) => '<button type="button" class="docbtn' + (alt ? " alt" : "") + '" data-lma="' + a + '" style="width:100%;margin-top:8px">' + t + '</button>';
+function formHtml(){
+  let h = '<h2 style="margin:.2rem 0">LR for many orders</h2><p class="hint">One customer, one LR, one LR copy. Fill the details once and they go into every ticked order.</p>';
+  if (!S.cust) {
+    h += '<label style="font-weight:700">1. Find the customer</label><p class="hint">Search by name, mobile, order number or lot number.</p><input id="lmQ" placeholder="Search customer" value="' + esc(S.q) + '" style="width:100%;box-sizing:border-box">';
+    const rs = find(); h += rs.length ? (S.q.trim() ? "" : '<p class="hint">Customers with orders waiting for LR details:</p>') + rs.map((c) => { const n = need(c).length; return '<button type="button" data-lmc="' + esc(c.key) + '" style="' + BS + 'width:100%;text-align:left;background:none;color:inherit;font:inherit;display:flex;justify-content:space-between;gap:8px"><span style="min-width:0"><b>' + esc(c.name) + '</b><br><small>' + esc(prettyPhone(c.phone)) + (c.city ? " &middot; " + esc(c.city) : "") + '</small></span>' + (n ? chip(n + " waiting for LR", true) : chip("all done")) + '</button>'; }).join("") : '<p class="hint">' + (S.q.trim() ? "No customer found." : "Nobody has orders waiting for LR details.") + '</p>';
+    return h;
+  }
+  const c = curC(); if (!c) { S.cust = ""; return formHtml(); }
+  const L = listFor(c);
+  h += '<div style="' + BS + 'background:rgba(2,195,163,.12)"><b>' + esc(c.name) + '</b> &middot; ' + esc(prettyPhone(c.phone)) + (c.city ? " &middot; " + esc(c.city) : "") + '<br><button type="button" class="link" data-lma="chg">Change customer</button></div>';
+  h += '<label style="font-weight:700;margin-top:12px;display:block">2. Orders waiting for LR details</label><p class="hint">Latest orders first. Each order shows what is still missing.</p>';
+  if (!L.length) h += '<p class="hint">Nothing is waiting for ' + esc(c.name) + '. Every open order already has its LR details.</p>'; else h += btn("tall", "Tick all " + L.length + " orders", true);
+  h += L.map((o) => { const on = !!S.sel[o.orderNo], m = miss(o); return '<label style="' + BS + 'display:flex;gap:10px;align-items:flex-start;' + (on ? "background:rgba(2,195,163,.12);border-color:#02c3a3;" : "") + '"><input type="checkbox" data-lms="' + esc(o.orderNo) + '"' + (on ? " checked" : "") + ' style="width:22px;height:22px;flex:none"><span style="min-width:0"><b>' + esc(o.orderNo) + (lotOf(o) ? " &middot; Lot " + esc(lotOf(o)) : "") + " &middot; " + esc(prodOf(o)) + '</b><br><small>' + esc(lmFmt(o.orderDate)) + " &middot; " + esc(o.status || "") + (lrOf(o) ? " &middot; LR " + esc(lrOf(o)) : "") + '</small><br>' + (m.length ? m.map((x) => chip(x + " missing", true)).join("") : chip("complete")) + '</span></label>'; }).join("");
+  h += '<label style="display:flex;gap:10px;align-items:center;margin-top:10px"><input type="checkbox" data-lmall' + (S.all ? " checked" : "") + ' style="width:22px;height:22px;flex:none"><span>Also show orders that already have everything</span></label>';
+  h += '<label style="font-weight:700;margin-top:14px;display:block">3. Transport details (once)</label>' + fld("tr", "Transport company", "Balaji Travels") + fld("lr", "LR number / tracking number", "433097") + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div>' + fld("an", "Booking agent name") + '</div><div>' + fld("ap", "Booking agent number", "", "tel") + '</div></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div>' + fld("veh", "Vehicle number") + '</div><div>' + fld("eway", "E-way bill number") + '</div></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div>' + fld("dd", "Dispatch date", "", "date") + '</div><div>' + fld("ed", "Expected delivery date", "", "date") + '</div></div>' + fld("link", "Tracking link (optional)", "https://...") + fld("note", "Delivery note (optional)") + '<p class="hint">Each order becomes Dispatched, with the dispatch date stamped.</p>';
+  h += '<label style="font-weight:700;margin-top:14px;display:block">4. Attach the LR copy (once)</label><input type="file" id="lmFile" accept="image/*,application/pdf" style="width:100%">' + (S.file ? '<p class="hint"><b>' + esc(S.file.name) + '</b> &middot; ' + Math.max(1, Math.round(S.file.size / 1024)) + ' KB</p>' : '<p class="hint">Photo or PDF. Photos are shrunk like your other photos. PDFs up to about 2.5 MB.</p>');
+  h += '<label style="display:flex;gap:10px;align-items:center;margin-top:6px"><input type="checkbox" data-lmshow' + (S.show ? " checked" : "") + ' style="width:22px;height:22px;flex:none"><span>Show to the customer</span></label>';
+  h += S.show ? '<label style="display:flex;gap:10px;align-items:center;margin-top:6px"><input type="checkbox" data-lmcover' + (S.cover ? " checked" : "") + ' style="width:22px;height:22px;flex:none"><span>I will cover supplier details first</span></label><p class="hint">The LR copy can show the supplier as sender. A PDF cannot be covered here. Use a photo, or keep it hidden.</p>' : '<p class="hint">Hidden from the customer by default. Use the LR message tile to cover supplier details before sending it.</p>';
+  h += '<label style="font-weight:700;margin-top:14px;display:block">5. Parcels and freight (optional)</label>';
+  if (!S.fo) h += btn("fo", "Add parcels and freight", true); else {
+    const ps = picked(); h += '<p class="hint">Parcels in each ticked order:</p>' + (ps.length ? ps.map((o) => '<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><span style="flex:1;min-width:0">' + esc(o.orderNo) + " &middot; " + esc(prodOf(o)) + '</span><input data-lmp="' + esc(o.orderNo) + '" inputmode="numeric" value="' + esc(S.par[o.orderNo] || "") + '" placeholder="parcels" style="width:80px"></div>').join("") : '<p class="hint">Tick orders in step 2 first.</p>');
+    h += lbl("Freight for the whole LR (Rs)") + '<input data-lmfa inputmode="numeric" value="' + esc(S.fr.amt) + '" style="width:100%;box-sizing:border-box">' + lbl("Freight is") + '<select data-lmfm style="width:100%">' + FR_MODES.map((x) => '<option value="' + x[0] + '"' + (x[0] === S.fr.mode ? " selected" : "") + '>' + x[1] + '</option>').join("") + '</select><div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="small" data-lmsp="eq" style="flex:1;' + (S.fr.sp === "eq" ? "background:#02c3a3;color:#00110e;font-weight:700" : "") + '">Split equally</button><button type="button" class="small" data-lmsp="par" style="flex:1;' + (S.fr.sp === "par" ? "background:#02c3a3;color:#00110e;font-weight:700" : "") + '">Split by parcels</button></div>';
+    const sh = shares(); if (Object.keys(sh).length) h += '<p class="hint">' + Object.keys(sh).map((k) => esc(k) + ": " + inr(sh[k])).join(" &middot; ") + '</p>';
+  }
+  h += '<p class="hint" style="margin-top:12px"><b>' + picked().length + '</b> orders ticked for ' + esc(c.name) + '.</p>';
+  if (S.err) h += '<p style="color:#c92a2a;font-weight:700" id="lmErr">' + esc(S.err) + '</p>';
+  return h + btn("go", "Review");
+}
+function reviewHtml(){
+  const ps = picked(), sh = shares(), F = S.F;
+  let h = '<h2 style="margin:.2rem 0">Check before saving</h2><p class="hint">' + esc((curC() || {}).name || "") + " &middot; " + esc(F.tr) + " &middot; LR " + esc(F.lr) + " &middot; dispatched " + esc(lmFmt(F.dd)) + (F.ed ? " &middot; expected " + esc(lmFmt(F.ed)) : "") + '</p>';
+  h += ps.map((o) => { const diff = conflict(o), m = miss(o); return '<div style="' + BS + '"><b>' + esc(o.orderNo) + " &middot; " + esc(prodOf(o)) + '</b><br><small>' + (diff ? "Has LR " + esc(lrOf(o)) + " already." : "Fills: " + (m.length ? esc(m.join(", ")) : "nothing missing") + (S.file && (o.files || []).some(isLrFile) ? ", replaces the old LR copy" : "") + (S.par[o.orderNo] ? ", " + esc(S.par[o.orderNo]) + " parcels" : "") + (sh[o.orderNo] ? ", freight " + inr(sh[o.orderNo]) : "")) + '</small>' + (diff ? '<select data-lmr="' + esc(o.orderNo) + '" style="width:100%;margin-top:6px"><option value="rep"' + (S.rep[o.orderNo] !== "keep" ? " selected" : "") + '>Replace with this LR</option><option value="keep"' + (S.rep[o.orderNo] === "keep" ? " selected" : "") + '>Keep the old LR, skip this order</option></select>' : "") + '</div>'; }).join("");
+  const n = ps.filter((o) => !skipped(o)).length, kb = S.file ? Math.max(1, Math.round(S.file.size / 1024)) : 0;
+  h += '<div style="' + BS + 'background:rgba(2,195,163,.12)"><b>' + n + (n === 1 ? " order" : " orders") + '</b> will be updated for <b>' + esc((curC() || {}).name || "") + '</b>.<br>' + (S.file ? "The LR copy is stored inside each order (about " + kb + " KB each, " + (kb * n) + " KB in all)." : "No LR copy attached. You can still save and attach it later.") + '<br>' + (S.show ? "The customer can see the LR copy." + (S.cover ? " You said you will cover supplier details first." : "") : "LR copy hidden from the customer.") + '</div>';
+  if (S.err) h += '<p style="color:#c92a2a;font-weight:700" id="lmErr">' + esc(S.err) + '</p>';
+  if (S.prog) h += '<p class="hint" id="lmProg">' + esc(S.prog) + '</p>';
+  return h + (n ? btn("save", S.busy ? "Saving..." : (n === 1 ? "Save 1 order" : "Save all " + n + " orders")) : "") + btn("back", "Back to edit", true);
+}
+function doneHtml(){
+  const r = S.res || { ok: [], skip: 0 };
+  return '<h2 style="margin:.2rem 0">Saved</h2><div style="' + BS + 'background:rgba(2,195,163,.12)">' + r.ok.length + (r.ok.length === 1 ? " order" : " orders") + ' of <b>' + esc(r.name) + '</b> now show <b>' + esc(r.tr) + " &middot; LR " + esc(r.lr) + '</b>, Dispatched on ' + esc(lmFmt(r.dd)) + (r.skip ? ". " + r.skip + " skipped (kept their old LR)." : ".") + '<br><small>' + esc(r.ok.join(", ")) + '</small></div><p class="hint" style="margin-top:12px">Next: open the <b>LR message</b> tile and type LR ' + esc(r.lr) + '. It finds these orders and writes one message for ' + esc(r.name) + '.</p>' + btn("new", "Start another LR");
+}
+function draw(){ const root = $("lmRoot"); if (!root) return; root.innerHTML = S.view === "form" ? formHtml() : S.view === "review" ? reviewHtml() : doneHtml(); }
+function lmOpen(){ S = blank(); $("detailBody").innerHTML = '<div id="lmRoot"></div>'; draw(); }
+function validate(){
+  const F = S.F, n = picked().length;
+  if (!n) return "Tick at least one order.";
+  if (!F.tr.trim()) return "Type the transport company.";
+  if (!F.lr.trim()) return "Type the LR number.";
+  if (!F.dd) return "Pick the dispatch date.";
+  if (F.ed && F.ed < F.dd) return "Expected delivery cannot be before the dispatch date.";
+  if (F.ap && !/^\d{10}$/.test(F.ap.replace(/\D/g, "").slice(-10))) return "Agent number must have 10 digits.";
+  if (F.link && !/^https:\/\//i.test(F.link.trim())) return "Tracking link must start with https://";
+  if (S.fr.amt && !(Number(S.fr.amt) > 0)) return "Freight must be a number.";
+  return "";
+}
+const stRank = (s) => STATUSES.indexOf(s);
+async function saveAll(){
+  if (S.busy) return; S.busy = true; S.err = ""; draw();
+  const ps = picked().filter((o) => !skipped(o)), sh = shares(), F = S.F, ok = [], phones = new Set(), c = curC(), name = c ? c.name : "";
+  try {
+    for (let i = 0; i < ps.length; i++) {
+      const o = ps[i]; S.prog = "Saving " + (i + 1) + " of " + ps.length + " (" + o.orderNo + ")..."; if ($("lmProg")) $("lmProg").textContent = S.prog;
+      const old = (o.files || []).slice(), keep = S.file ? old.filter((f) => !isLrFile(f)) : old;
+      if (S.file && keep.length >= FILE_MAX_COUNT) throw new UserError("Order " + o.orderNo + " already has " + FILE_MAX_COUNT + " files. Remove one first. Nothing was changed on this order.");
+      const d = Object.assign({}, o.delivery, { transporter: F.tr.trim(), lr: F.lr.trim(), dispatchDate: F.dd });
+      if (F.an.trim()) d.agentName = F.an.trim(); if (F.ap.trim()) d.agentPhone = F.ap.replace(/\D/g, "").slice(-10); if (F.veh.trim()) d.vehicle = F.veh.trim(); if (F.eway.trim()) d.eway = F.eway.trim(); if (F.ed) d.expectedDate = F.ed; if (F.link.trim()) d.trackUrl = F.link.trim(); if (F.note.trim()) d.note = F.note.trim();
+      if (+S.par[o.orderNo] > 0) d.parcels = Math.round(+S.par[o.orderNo]);
+      let files = old, entry = null;
+      if (S.file) { entry = await makeFileEntry({ file: S.file.file, kind: "bilty", section: "s4", label: "LR copy " + F.lr.trim(), show: S.show }); files = keep.concat([entry]); }
+      const statusDates = Object.assign({}, o.statusDates || {}), upd = { delivery: d, files, statusDates, updatedAt: serverTimestamp() };
+      let status = o.status; if (stRank(o.status) >= 0 && stRank(o.status) < stRank("Dispatched")) { status = "Dispatched"; } if (status === "Dispatched") statusDates.Dispatched = F.dd; upd.status = status;
+      let fr = o.freight; if (sh[o.orderNo] > 0) { fr = Object.assign({}, o.freight, { amount: sh[o.orderNo], mode: S.fr.mode }); upd.freight = fr; }
+      try { await setDoc(doc(db, "orders", o.orderNo), upd, { merge: true }); }
+      catch (err) { if (entry) await removeFileDocs(entry); throw err; }
+      if (S.file) for (const f of old.filter(isLrFile)) await removeFileDocs(f);
+      Object.assign(o, { delivery: d, files, statusDates, status }); if (fr !== undefined) o.freight = fr;
+      if (o.viewToken) { try { await setDoc(doc(db, "orderViews", o.viewToken), Object.assign(viewOf(o), { pay: payDataFor(o, false), updatedAt: serverTimestamp() })); } catch (e) { console.error(e); } }
+      phones.add(normPhone(o.customer.phone)); ok.push(o.orderNo);
+    }
+    for (const p of phones) { try { await refreshCustomerView(p); } catch (e) { console.error(e); } }
+    S.res = { ok, skip: picked().length - ps.length, name, tr: F.tr.trim(), lr: F.lr.trim(), dd: F.dd }; S.view = "done"; S.busy = false; S.prog = "";
+    try { renderTiles(); } catch (e) {} draw(); window.scrollTo(0, 0);
+  } catch (err) {
+    console.error(err); S.busy = false; S.prog = "";
+    S.err = (ok.length ? ok.length + " of " + ps.length + " saved (" + ok.join(", ") + "). The rest did not save. " : "Nothing was saved. ") + (err instanceof UserError ? err.message : saveWhy(err));
+    try { renderTiles(); } catch (e) {} draw();
+  }
+}
+document.addEventListener("input", (e) => { const t = e.target; if (!t || !$("lmRoot") || !t.getAttribute) return;
+  if (t.id === "lmQ") { S.q = t.value; draw(); const i = $("lmQ"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } return; }
+  const k = t.getAttribute("data-lmf"); if (k) { S.F[k] = t.value; return; }
+  const p = t.getAttribute("data-lmp"); if (p) { S.par[p] = t.value; return; }
+  if (t.hasAttribute("data-lmfa")) S.fr.amt = t.value; });
+document.addEventListener("change", async (e) => { const t = e.target; if (!t || !$("lmRoot") || !t.getAttribute) return;
+  const s = t.getAttribute("data-lms"); if (s) { S.sel[s] = t.checked; draw(); return; }
+  if (t.hasAttribute("data-lmall")) { S.all = t.checked; draw(); return; }
+  if (t.hasAttribute("data-lmshow")) { S.show = t.checked; draw(); return; }
+  if (t.hasAttribute("data-lmcover")) { S.cover = t.checked; draw(); return; }
+  if (t.hasAttribute("data-lmfa")) { draw(); return; }
+  if (t.hasAttribute("data-lmfm")) { S.fr.mode = t.value; return; }
+  const r = t.getAttribute("data-lmr"); if (r) { S.rep[r] = t.value === "keep" ? "keep" : "rep"; draw(); return; }
+  if (t.id === "lmFile") { const f = (t.files || [])[0]; S.err = "";
+    if (!f) { S.file = null; draw(); return; }
+    if (!(f.type === "application/pdf" || /^image\//.test(f.type || ""))) { S.file = null; S.err = "Please choose a photo or a PDF."; draw(); return; }
+    if (f.type === "application/pdf" && f.size > 2500000) { S.file = null; S.err = "That PDF is too big (the limit is about 2.5 MB). Send a photo of it instead."; draw(); return; }
+    S.file = { file: f, name: f.name || "file", size: f.size }; draw(); } });
+document.addEventListener("click", (e) => { const t = e.target; if (!t || !t.closest || !$("lmRoot")) return; const b = t.closest("button"); if (!b) return;
+  const cu = b.getAttribute("data-lmc"); if (cu) { S.cust = cu; S.sel = {}; S.q = ""; S.err = ""; draw(); return; }
+  const sp = b.getAttribute("data-lmsp"); if (sp) { S.fr.sp = sp; draw(); return; }
+  const a = b.getAttribute("data-lma"); if (!a) return;
+  if (a === "chg") { S.cust = ""; S.sel = {}; S.q = ""; draw(); }
+  else if (a === "tall") { const c = curC(); if (c) listFor(c).forEach((o) => { S.sel[o.orderNo] = true; }); draw(); }
+  else if (a === "fo") { S.fo = true; draw(); }
+  else if (a === "go") { S.err = validate(); if (S.err) { draw(); const el = $("lmErr"); if (el) el.scrollIntoView({ block: "center" }); return; } S.view = "review"; draw(); window.scrollTo(0, 0); }
+  else if (a === "back") { S.view = "form"; S.err = ""; draw(); window.scrollTo(0, 0); }
+  else if (a === "save") saveAll();
+  else if (a === "new") { const k = S.F.dd; S = blank(); draw(); window.scrollTo(0, 0); } });
+window.lmTileHtml = lmTileHtml; window.lmOpen = lmOpen;
+})();
+
 window.__ordersReady = true;
 </script>
 </body>
