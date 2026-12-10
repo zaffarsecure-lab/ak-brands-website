@@ -416,6 +416,7 @@ button.docbtn[disabled]{opacity:.6;cursor:wait}
       <select id="c_state" data-sec="customer" data-k="state"></select>
       <label for="c_address">Billing address</label>
       <textarea id="c_address" data-sec="customer" data-k="address"></textarea>
+      <div id="naBox"></div>
       <label class="chk"><input type="checkbox" id="c_shipSame" data-sec="customer" data-k="shipSame">Ship to the same address</label>
       <div id="shipBox" class="hidden">
         <label for="c_shipName">Ship to: name</label>
@@ -3045,7 +3046,7 @@ function openForm(order, createdAt){
     if (el.type === "checkbox") el.checked = val !== false; else el.value = val == null ? "" : val;
   });
   $("shipBox").classList.toggle("hidden", state.customer.shipSame !== false);
-  renderDynamic(); refresh(); renderLinks(); renderConfirm(); renderPayState(); renderCustState(); resetRecord(); renderFiles(); renderStatusDates(); renderCharges(); openSections(!state.orderNo); $("fl_show").checked = false;
+  renderDynamic(); refresh(); renderLinks(); renderConfirm(); renderPayState(); renderCustState(); try { window.naReset(); window.naRender(); } catch (e) { console.error(e); } resetRecord(); renderFiles(); renderStatusDates(); renderCharges(); openSections(!state.orderNo); $("fl_show").checked = false;
   try { pvMade = false; pvSel = 0; $("pvOut").classList.add("hidden"); $("pvWarn").textContent = ""; } catch (e) {} $("listView").classList.add("hidden"); $("detailView").classList.add("hidden"); $("formView").classList.remove("hidden"); window.scrollTo(0, 0);
 }
 function renderDynamic(){
@@ -3150,7 +3151,7 @@ async function confirmAction(kind){
   const b1 = $("confSend"), b2 = $("confCopy"); b1.disabled = true; b2.disabled = true;
   try {
     const text = await prepareConfirm("confirmed");
-    const url = "https://wa.me/" + normPhone(state.customer.phone) + "?text=" + encodeURIComponent(text);
+    const url = "https://wa.me/" + waNum() + "?text=" + encodeURIComponent(text);
     $("confOpen").href = url;
     if (kind === "send") {
       const w = window.open(url, "_blank");
@@ -3170,7 +3171,7 @@ $("waUpdate").addEventListener("click", async () => {
   hideMsg($("formMsg")); const b = $("waUpdate"); b.disabled = true;
   try {
     const text = await prepareConfirm("update");
-    const url = "https://wa.me/" + normPhone(state.customer.phone) + "?text=" + encodeURIComponent(text);
+    const url = "https://wa.me/" + waNum() + "?text=" + encodeURIComponent(text);
     $("confOpen").href = url;
     const w = window.open(url, "_blank");
     show($("formMsg"), w ? "Customer update is ready. WhatsApp is opening." : "Customer update is ready. Tap 'Open in WhatsApp' in section 7, under the message.", "ok");
@@ -3374,6 +3375,7 @@ $("formView").addEventListener("click", async (e) => {
 
 /* ---------- Customer account link: one page with all of this customer's orders ---------- */
 const custKey = () => normPhone(state.customer.phone);
+const waNum = () => normPhone(state.customer.contactPhone || "") || normPhone(state.customer.phone);
 const custSlug = () => String(state.customer.firm || state.customer.name || "customer").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30) || "customer";
 function buildCustomerView(phone){
   const force = !(customers[phone] && customers[phone].payOnAccount === false);
@@ -3533,7 +3535,7 @@ async function payAction(kind){
   const b1 = $("paySend"), b2 = $("payCopy"); b1.disabled = true; b2.disabled = true;
   try {
     const text = await preparePay();
-    const url = "https://wa.me/" + normPhone(state.customer.phone) + "?text=" + encodeURIComponent(text);
+    const url = "https://wa.me/" + waNum() + "?text=" + encodeURIComponent(text);
     $("payOpen").href = url;
     if (kind === "send") {
       const w = window.open(url, "_blank");
@@ -3804,7 +3806,7 @@ $("formView").addEventListener("change", (e) => {
   onEdit(e);
   const t = e.target;
   if (t.id === "c_phone") {
-    const c = customers[normPhone(t.value)];
+    const c = customers[normPhone(t.value)]; state.customer.contactPhone = ""; try { window.naReset(); window.naRender(); } catch (e) {}
     if (c) {
       ["name", "firm", "city", "state", "gstin", "address"].forEach((k) => { if (!state.customer[k] && c[k]) { state.customer[k] = c[k]; $("c_" + k).value = c[k]; } });
       $("custFound").textContent = "Saved customer found. Details filled in.";
@@ -4544,6 +4546,78 @@ document.addEventListener("click", (e) => { const t = e.target; if (!t || !t.clo
   else if (a === "save") saveAll();
   else if (a === "new") { const k = S.F.dd; S = blank(); draw(); window.scrollTo(0, 0); } });
 window.lmTileHtml = lmTileHtml; window.lmOpen = lmOpen;
+})();
+
+(function(){
+/* ---------- Many mobile numbers and many delivery addresses per customer, picked per order ---------- */
+const NA = { fk: "", fm: null, err: "", busy: false };
+const key = () => normPhone(state.customer.phone);
+const okKey = () => { const k = key(); return k.length >= 10 && k.length <= 15; };
+const saved = (n) => { const c = customers[key()]; return (c && Array.isArray(c[n])) ? c[n] : []; };
+const last10 = (p) => normPhone(p).slice(-10);
+const show10 = (p) => { const d = last10(p); return d.length === 10 ? d.slice(0, 5) + " " + d.slice(5) : p; };
+const cardCss = "border:1px solid #ccc;border-radius:12px;padding:10px;margin-top:8px;cursor:pointer;";
+const selCss = "border:2px solid #02c3a3;background:rgba(2,195,163,.12);";
+const badge = '<span style="font-size:11px;border-radius:99px;padding:1px 8px;background:#02c3a3;color:#00110e;white-space:nowrap">Using</span>';
+function curContact(){ return last10(state.customer.contactPhone || ""); }
+function phones(){ const m = last10(state.customer.phone), out = []; if (m.length === 10) out.push({ no: m, lb: "Main WhatsApp number", main: true }); saved("phones").forEach((p) => { if (last10(p.no) !== m) out.push({ no: last10(p.no), lb: p.lb || "Number", main: false }); }); return out; }
+function addrs(){ const out = [{ idx: -1, lb: "Billing address (same)", text: String(state.customer.address || "").trim() || "Same as the billing address above" }]; saved("shipTos").forEach((a, i) => out.push({ idx: i, lb: a.lb || a.name || "Address", name: a.name || "", text: a.address || "" })); return out; }
+function curAddrIdx(){ if (state.customer.shipSame !== false) return -1; const n = String(state.customer.shipName || "").trim(), a = String(state.customer.shipAddress || "").trim(); const l = saved("shipTos"); for (let i = 0; i < l.length; i++) if (String(l[i].name || "").trim() === n && String(l[i].address || "").trim() === a) return i; return -2; }
+function form(k){
+  if (NA.fk !== k || !NA.fm) return "";
+  const f = (id, lab, ph, tag) => '<label style="display:block;font-size:12px;margin:8px 0 3px">' + lab + '</label>' + (tag === "ta" ? '<textarea data-naf="' + id + '" placeholder="' + ph + '" style="width:100%;box-sizing:border-box;min-height:70px">' + esc(NA.fm[id] || "") + '</textarea>' : '<input data-naf="' + id + '" value="' + esc(NA.fm[id] || "") + '" placeholder="' + ph + '" style="width:100%;box-sizing:border-box">');
+  return '<div style="' + cardCss + selCss + 'cursor:default">' + (k === "p" ? f("lb", "Name for this number (optional)", "e.g. Hubli shop") + f("no", "Mobile (10 digits)", "98xxxxxxxx") : f("lb", "Name for this address (optional)", "e.g. Hubli shop") + f("name", "Ship to: name", "Person or shop name") + f("address", "Ship to: address with city, state and PIN", "Street, area, city, state, PIN", "ta")) + '<button type="button" class="docbtn" data-na="save" style="width:100%;margin-top:10px">Save and use for this order</button><button type="button" class="docbtn alt" data-na="cancel" style="width:100%;margin-top:8px">Cancel</button>' + (NA.err ? '<p style="color:#c92a2a;font-weight:700;margin:8px 0 0">' + esc(NA.err) + '</p>' : "") + '</div>';
+}
+function naRender(){
+  const box = $("naBox"); if (!box) return;
+  if (!okKey()) { const t0 = '<p class="hint">Type the customer\'s WhatsApp number above to pick or add other numbers and delivery addresses.</p>'; if (box.__last !== t0 || !box.firstChild) { box.__last = t0; box.innerHTML = t0; } return; }
+  const cc = curContact(), ca = curAddrIdx();
+  let h = '<label style="display:block;font-weight:700;margin-top:12px">Mobile number for this order</label>';
+  h += phones().map((p) => { const on = p.main ? !cc || cc === p.no : cc === p.no; return '<div data-napn="' + (p.main ? "" : p.no) + '" style="' + cardCss + (on ? selCss : "") + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(p.lb) + '</b>' + (on ? badge : "") + '</div><small>+91 ' + esc(show10(p.no)) + '</small></div>'; }).join("");
+  h += NA.fk === "p" ? form("p") : '<button type="button" class="docbtn alt" data-na="addp" style="width:100%;margin-top:8px">+ Add another mobile number</button>';
+  h += '<label style="display:block;font-weight:700;margin-top:14px">Delivery address for this order</label>';
+  h += addrs().map((a) => { const on = a.idx === ca; return '<div data-naad="' + a.idx + '" style="' + cardCss + (on ? selCss : "") + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(a.lb) + '</b>' + (on ? badge : "") + '</div><small style="overflow-wrap:anywhere">' + (a.name ? esc(a.name) + " &middot; " : "") + esc(a.text) + '</small></div>'; }).join("");
+  if (ca === -2) h += '<p class="hint">This order has its own ship-to address typed below.</p>';
+  h += NA.fk === "a" ? form("a") : '<button type="button" class="docbtn alt" data-na="adda" style="width:100%;margin-top:8px">+ Add another delivery address</button>';
+  if (box.__last === h && box.firstChild) return; box.__last = h; box.innerHTML = h;
+}
+async function saveList(name, list){ const k = key(); await setDoc(doc(db, "customers", k), { phone: k, [name]: list, updatedAt: serverTimestamp() }, { merge: true }); customers[k] = Object.assign(customers[k] || {}, { [name]: list }); }
+async function naSave(){
+  if (NA.busy) return; const f = NA.fm; NA.err = "";
+  try {
+    if (NA.fk === "p") {
+      const d = last10(f.no);
+      if (d.length !== 10) { NA.err = "Mobile must have 10 digits."; return naRender(); }
+      if (d === last10(state.customer.phone)) { NA.err = "That is the main number. Tap it above."; return naRender(); }
+      if (saved("phones").some((p) => last10(p.no) === d)) { NA.err = "This number is already saved for this customer. Tap it above."; return naRender(); }
+      NA.busy = true; await saveList("phones", saved("phones").concat([{ lb: String(f.lb || "").trim().slice(0, 40), no: d }]));
+      state.customer.contactPhone = d;
+    } else {
+      const name = String(f.name || "").trim(), adr = String(f.address || "").trim();
+      if (!adr) { NA.err = "Type the delivery address."; return naRender(); }
+      if (saved("shipTos").some((a) => String(a.address || "").trim().toLowerCase() === adr.toLowerCase())) { NA.err = "This address is already saved. Tap it above."; return naRender(); }
+      NA.busy = true; await saveList("shipTos", saved("shipTos").concat([{ lb: String(f.lb || "").trim().slice(0, 40), name: name.slice(0, 80), address: adr.slice(0, 400) }]));
+      useAddr(saved("shipTos").length - 1);
+    }
+    NA.fk = ""; NA.fm = null; NA.busy = false; naRender(); try { refresh(); } catch (e) {}
+  } catch (err) { console.error(err); NA.busy = false; NA.err = saveWhy(err); naRender(); }
+}
+function useAddr(i){
+  const c = state.customer;
+  if (i < 0) { c.shipSame = true; $("c_shipSame").checked = true; $("shipBox").classList.add("hidden"); return; }
+  const a = saved("shipTos")[i]; if (!a) return;
+  c.shipSame = false; c.shipName = a.name || ""; c.shipAddress = a.address || "";
+  $("c_shipSame").checked = false; $("c_shipName").value = c.shipName; $("c_shipAddress").value = c.shipAddress; $("shipBox").classList.remove("hidden");
+}
+document.addEventListener("input", (e) => { const t = e.target; if (t && t.id === "c_phone" && !NA.fm) { try { naRender(); } catch (er) {} return; } if (!t || !t.getAttribute || !NA.fm) return; const k = t.getAttribute("data-naf"); if (k) NA.fm[k] = t.value; });
+document.addEventListener("click", (e) => { const t = e.target; if (!t || !t.closest || !$("naBox") || !$("naBox").contains(t)) return;
+  const b = t.closest("[data-na]"); if (b) { const a = b.getAttribute("data-na"); NA.err = "";
+    if (a === "addp") { NA.fk = "p"; NA.fm = { lb: "", no: "" }; } else if (a === "adda") { NA.fk = "a"; NA.fm = { lb: "", name: "", address: "" }; }
+    else if (a === "cancel") { NA.fk = ""; NA.fm = null; } else if (a === "save") { naSave(); return; }
+    naRender(); return; }
+  const p = t.closest("[data-napn]"); if (p) { state.customer.contactPhone = p.getAttribute("data-napn"); naRender(); try { refresh(); } catch (er) {} return; }
+  const d = t.closest("[data-naad]"); if (d) { useAddr(+d.getAttribute("data-naad")); naRender(); try { refresh(); } catch (er) {} } });
+window.naRender = naRender; window.naReset = () => { NA.fk = ""; NA.fm = null; NA.err = ""; };
 })();
 
 window.__ordersReady = true;
