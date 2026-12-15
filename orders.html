@@ -576,6 +576,8 @@ button.docbtn[disabled]{opacity:.6;cursor:wait}
         <div><label for="rc_amount">Amount received (&#8377;)</label><input id="rc_amount" type="text" inputmode="decimal"></div>
         <div><label for="rc_mode">Paid by</label><select id="rc_mode"></select></div>
       </div>
+      <label for="rc_acct">Received in which of our accounts?</label>
+      <select id="rc_acct"></select>
       <div class="two">
         <div><label for="rc_date">Date</label><input id="rc_date" type="date"></div>
         <div><label for="rc_ref">Reference <span class="hint">(optional)</span></label><input id="rc_ref" type="text" placeholder="UPI ref, cheque no."></div>
@@ -758,6 +760,7 @@ function payRowHtml(p, i, sec, withKind){
     '<div><label>Amount (&#8377;)</label><input type="text" inputmode="decimal" data-sec="' + sec + '" data-i="' + i + '" data-k="amount" value="' + esc(p.amount) + '"></div></div>' +
     '<div class="two">' + (withKind ? '<div><label>Type</label><select data-sec="' + sec + '" data-i="' + i + '" data-k="kind">' + opts(PAY_KINDS, p.kind) + '</select></div>' : '<div></div>') +
     '<div><label>Paid by</label><select data-sec="' + sec + '" data-i="' + i + '" data-k="mode">' + opts(PAY_MODES, p.mode) + '</select></div></div>' +
+    '<label>' + (sec === "payments" ? "Received in which of our accounts?" : "Paid from which of our accounts?") + '</label><select data-sec="' + sec + '" data-i="' + i + '" data-k="acct">' + window.acctOptsHtml(p.acct) + '</select>' + (p.acct || !(window.acctNeed && window.acctNeed()) ? '' : '<p class="hint" style="margin:.2rem 0">Account not noted.</p>') +
     '<label>Reference / note</label><input type="text" data-sec="' + sec + '" data-i="' + i + '" data-k="ref" value="' + esc(p.ref) + '">' +
     (p.rcpt ? '<p class="hint" style="margin-top:.5rem"><b>' + esc(p.rcpt) + '</b> &middot; ' + (Array.isArray(p.rcptSplit) && p.rcptSplit.length > 1 ? 'part of ' + inr(num(p.rcptTotal)) + ' received in one payment' : 'receipt for ' + inr(num(p.rcptTotal))) + (Array.isArray(p.rcptSplit) && p.rcptSplit.length > 1 ? '<br>Split across: ' + p.rcptSplit.map((x) => esc(x.no || 'this order') + ' ' + inr(num(x.a))).join(' &middot; ') : '') + (p.rcptFile ? '<br>Screenshot: see ' + esc(p.rcpt) : '') + '</p><button class="small" type="button" data-rcpt-open="' + esc(p.rcpt) + '">Open receipt ' + esc(p.rcpt) + '</button>' : '') + '</div>';
 }
@@ -968,7 +971,7 @@ function rcptAll(){
     if (!p.rcpt || !(num(p.amount) > 0)) return;
     const r = m[p.rcpt] || (m[p.rcpt] = { id: p.rcpt, side: z[1], date: "", mode: "", ref: "", total: 0, split: [], file: null, files: [], pays: [], lines: [], party: "" });
     const idx = p.rcptPay != null ? Number(p.rcptPay) || 0 : 0;
-    const py = r.pays[idx] || (r.pays[idx] = { i: idx, amount: num(p.rcptTotal), date: p.date || "", mode: p.mode || "", ref: p.ref || "", files: [], split: Array.isArray(p.rcptSplit) ? p.rcptSplit : [], lines: [] });
+    const py = r.pays[idx] || (r.pays[idx] = { i: idx, amount: num(p.rcptTotal), date: p.date || "", mode: p.mode || "", acct: p.acctName || "", ref: p.ref || "", files: [], split: Array.isArray(p.rcptSplit) ? p.rcptSplit : [], lines: [] });
     const fl = Array.isArray(p.rcptFiles) && p.rcptFiles.length ? p.rcptFiles : (p.rcptFile ? [p.rcptFile] : []);
     fl.forEach((f) => { if (!py.files.some((x) => x.id === f.id)) py.files.push(f); });
     py.lines.push({ no: o.orderNo, a: num(p.amount) }); r.lines.push({ no: o.orderNo, a: num(p.amount), pay: idx });
@@ -1002,7 +1005,7 @@ function receiptDetailHtml(id){
   const r = rcptAll()[id]; if (!r) return '<p class="hint">Receipt ' + esc(id) + ' was not found.</p><button class="small" type="button" data-rcpt-back="1">Back to Receipts</button>';
   const got = r2(r.lines.reduce((a, l) => a + l.a, 0)), ok = r.total > 0 && Math.abs(got - r.total) < 0.01;
   const gone = r.split.filter((x) => x.no && !r.lines.some((l) => l.no === x.no));
-  const payBlock = (q) => '<div class="ocard" style="margin-top:.6rem"><div class="lnk"><span><b>' + (r.pays.length > 1 ? "Payment " + (q.i + 1) : "Payment") + '</b></span><b>' + inr(q.amount) + '</b></div><div class="lnk"><span>Date &middot; Paid by</span><span>' + esc(fmtDate(q.date)) + ' &middot; ' + esc(q.mode) + '</span></div>' + (q.ref ? '<div class="lnk"><span>Reference</span><span>' + esc(q.ref) + '</span></div>' : "") +
+  const payBlock = (q) => '<div class="ocard" style="margin-top:.6rem"><div class="lnk"><span><b>' + (r.pays.length > 1 ? "Payment " + (q.i + 1) : "Payment") + '</b></span><b>' + inr(q.amount) + '</b></div><div class="lnk"><span>Date &middot; Paid by</span><span>' + esc(fmtDate(q.date)) + ' &middot; ' + esc(q.mode) + '</span></div>' + (q.acct ? '<div class="lnk"><span>' + (r.side === "customer" ? "Received in" : "Paid from") + ' (private)</span><span>' + esc(q.acct) + '</span></div>' : "") + (q.ref ? '<div class="lnk"><span>Reference</span><span>' + esc(q.ref) + '</span></div>' : "") +
     (q.files.length ? q.files.map((f, k) => '<button class="small" type="button" data-rcpt-fid="' + esc(f.id) + '" data-rcpt-of="' + esc(r.id) + '" style="margin:.4rem .4rem 0 0">Open screenshot' + (q.files.length > 1 ? " " + (k + 1) : "") + '</button>').join("") : '<p class="hint">No screenshot for this payment.</p>') +
     '<p style="font-weight:700;margin:.8rem 0 .2rem">Given to</p>' + q.lines.map((l) => '<div class="lnk"><span><b>' + esc(l.no) + '</b></span><span>' + inr(l.a) + ' <button class="small" type="button" data-open="' + esc(l.no) + '">Open order</button></span></div>').join("") + '</div>';
   return '<h2>Receipt ' + esc(r.id) + '</h2><p class="hint">' + (r.side === "customer" ? "Money received from " : "Money paid to ") + esc(r.party) + (r.pays.length > 1 ? " &middot; " + r.pays.length + " payments" : "") + '</p>' +
@@ -1199,7 +1202,7 @@ async function loadAll(full, onlyNo){
       getDocs(collection(db, "lots")),
       getDoc(doc(db, "settings", "doclinks"))
     ]);
-    orders = o.docs.map(mapOrderDoc); loadedOnce = true;
+    orders = o.docs.map(mapOrderDoc); loadedOnce = true; try { if (window.acctLoad && !(window.__acctDone)) { window.__acctDone = true; window.acctLoad().then((ok) => { if (!ok) window.__acctDone = false; try { renderTiles(); } catch (e) {} }); } } catch (e) { console.error(e); }
     customers = {}; c.docs.forEach((d) => { customers[d.id] = d.data(); });
     lots = l.docs.map((d) => Object.assign({ id: d.id }, d.data()));
     linkPairs = lk.exists() && Array.isArray(lk.data().pairs) ? lk.data().pairs.slice() : [];
@@ -2679,8 +2682,8 @@ function bakTables(raw){
     const c = calc(o), cu = o.customer || {}, sp = o.supplier || {}, d = o.delivery || {}, fT = r2(c.freightTotal - c.freightTax), key = groupKeyOf(o);
     oRows.push([o.orderNo, o.orderDate, o.status || "", cu.name || "", cu.firm || "", cu.phone || "", cu.city || "", cu.state || "", cu.gstin || "", o.invoiceNo || "", o.invoiceDate || "", o.urdNo || "", o.urdDate || "", sp.name || "", c.taxable, fT, c.chargesTaxable, c.tax, c.payable, c.received, Math.max(0, c.balance), c.sup, c.supPaid, Math.max(0, c.supDue), c.profit, d.transporter || "", d.lr || "", d.dispatchDate || "", d.deliveredDate || "", String(o.notes || "").replace(/\s*\n\s*/g, " ")]);
     (o.items || []).forEach((it, i) => { if (!(it.name && String(it.name).trim())) return; const ln = c.lines[i]; lRows.push([o.orderNo, o.orderDate, o.status || "", cu.name || cu.firm || "", it.lotNo || "", plain(it.name), it.hsn || "", num(it.qty), it.unit || "", num(it.custRate), num(it.gst), num(it.supRate), r2(ln.cust), r2(ln.sup)]); });
-    (o.payments || []).forEach((p) => { if (num(p.amount) > 0) pRows.push([o.orderNo, cu.name || cu.firm || "", p.date || "", p.kind || "", p.mode || "", num(p.amount), p.ref || ""]); });
-    (o.supplierPayments || []).forEach((p) => { if (num(p.amount) > 0) sRows.push([o.orderNo, sp.name || "", p.date || "", p.mode || "", num(p.amount), p.ref || ""]); });
+    (o.payments || []).forEach((p) => { if (num(p.amount) > 0) pRows.push([o.orderNo, cu.name || cu.firm || "", p.date || "", p.kind || "", p.mode || "", num(p.amount), p.ref || "", p.acctName || ""]); });
+    (o.supplierPayments || []).forEach((p) => { if (num(p.amount) > 0) sRows.push([o.orderNo, sp.name || "", p.date || "", p.mode || "", num(p.amount), p.ref || "", p.acctName || ""]); });
     (o.otherCharges || []).forEach((ch) => { if (ch && num(ch.amount) > 0) cRows.push([o.orderNo, o.orderDate, ch.label || "", ch.payer === "customer" ? "Customer pays" : "We pay", num(ch.amount), ch.payer === "customer" ? num(ch.gst) : "", ch.payer === "customer" ? (ch.cost === "" || ch.cost == null ? "" : num(ch.cost)) : ""]); });
     const e = byCust.get(key) || { key, name: cu.firm || cu.name || "", person: cu.name || "", phone: cu.phone || "", city: cu.city || "", state: cu.state || "", gstin: cu.gstin || "", n: 0, sales: 0, rec: 0, bal: 0, first: "", last: "" };
     if (o.status !== "Cancelled") { e.n++; e.sales += c.payable; e.rec += c.received; e.bal += Math.max(0, c.balance); }
@@ -2690,8 +2693,8 @@ function bakTables(raw){
   const exps = Object.keys(raw.settings).filter((k) => /^expenses-\d{4}$/.test(k)).reduce((a, k) => a.concat(Array.isArray(raw.settings[k].list) ? raw.settings[k].list.map(expClean) : []), []).sort((a, b) => a.date.localeCompare(b.date));
   T.push(mk("Orders", ["Order no", "Order date", "Status", "Customer", "Firm", "Phone", "City", "State", "Customer GSTIN", "Invoice no", "Invoice date", "URD bill no", "URD bill date", "Supplier", "Goods before GST", "Freight before GST", "Additional charges before GST", "Total GST", "Total payable", "Received", "Balance", "Supplier total", "Paid to supplier", "Supplier due", "Profit", "Transporter", "LR no", "Dispatch date", "Delivered on", "Notes"], ["text", "date", "text", "text", "text", "text", "text", "text", "text", "text", "date", "text", "date", "text", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "text", "text", "date", "date", "text"], oRows, [14, 12, 12, 22, 20, 14, 14, 16, 18, 16, 12, 18, 12, 22, 16, 16, 18, 14, 16, 14, 14, 16, 16, 16, 14, 18, 14, 12, 12, 30], [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]));
   T.push(mk("Lots", ["Order no", "Order date", "Status", "Customer", "Lot no", "Product", "HSN", "Qty", "Unit", "Customer rate", "GST %", "Supplier rate", "Customer amount", "Supplier amount"], ["text", "date", "text", "text", "text", "text", "text", "qty", "text", "money", "qty", "money", "money", "money"], lRows, [14, 12, 12, 22, 14, 28, 10, 10, 8, 14, 8, 14, 16, 16], [12, 13]));
-  T.push(mk("Customer payments", ["Order no", "Customer", "Date", "Type", "Paid by", "Amount", "Reference"], ["text", "text", "date", "text", "text", "money", "text"], pRows, [14, 22, 12, 14, 12, 16, 30], [5]));
-  T.push(mk("Supplier payments", ["Order no", "Supplier", "Date", "Paid by", "Amount", "Reference"], ["text", "text", "date", "text", "money", "text"], sRows, [14, 22, 12, 12, 16, 30], [4]));
+  T.push(mk("Customer payments", ["Order no", "Customer", "Date", "Type", "Paid by", "Amount", "Reference", "Received in our account"], ["text", "text", "date", "text", "text", "money", "text", "text"], pRows, [14, 22, 12, 14, 12, 16, 30, 30], [5]));
+  T.push(mk("Supplier payments", ["Order no", "Supplier", "Date", "Paid by", "Amount", "Reference", "Paid from our account"], ["text", "text", "date", "text", "money", "text", "text"], sRows, [14, 22, 12, 12, 16, 30, 30], [4]));
   T.push(mk("Additional charges", ["Order no", "Order date", "What for", "Who pays", "Amount", "GST %", "Our cost"], ["text", "date", "text", "text", "money", "qty", "money"], cRows, [14, 12, 24, 16, 14, 8, 14], [4]));
   T.push(mk("Customers", ["Phone", "Name or firm", "Contact person", "City", "State", "GSTIN", "Orders", "Total sales", "Received", "Balance", "First order", "Last order", "In group members", "Do not message", "Category"], ["text", "text", "text", "text", "text", "text", "int", "money", "money", "money", "date", "date", "text", "text", "text"], custRows, [16, 26, 22, 14, 16, 18, 8, 16, 16, 16, 12, 12, 12, 12, 16], [6, 7, 8, 9]));
   T.push(mk("Expenses", ["Date", "Category", "Paid to", "Paid by", "Amount", "Note", "Related lot", "Repeats monthly"], ["date", "text", "text", "text", "money", "text", "text", "text"], exps.map((e) => [e.date, e.cat, e.to, e.mode, r2(e.amount), e.note, e.lot, e.repeat ? "Yes" : ""]), [12, 26, 24, 14, 16, 36, 14, 14], [4]));
@@ -2734,7 +2737,7 @@ function renderTiles(){
   const t = (kind, a, b, cls) => '<button type="button" class="tile ' + (cls || "") + '" data-tile="' + kind + '"><small>' + a + '</small><b>' + b + '</b><span class="go">Tap to see details</span></button>';
   const infos = live.map((o) => pendingInfo(o)), need = infos.filter((p) => p.pending > 0), onTime = infos.filter((p) => p.waiting).length, proofs = need.reduce((a, p) => a + p.proofs, 0);
   const tp = '<button type="button" class="tile wide ' + (need.length ? "alert" : "good") + '" data-tile="pending"><small>Action pending</small><b>' + (need.length ? need.length + (need.length === 1 ? " order needs action" : " orders need action") : "Nothing needs action") + '</b><span class="go">' + (need.length ? proofs + (proofs === 1 ? " proof" : " proofs") + " missing" + (onTime ? ", " + onTime + " in transit on schedule" : "") + ". Tap to see" : (onTime ? onTime + " in transit, on schedule. Tap to see" : "Tap to see details")) + '</span></button>';
-  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + (window.ceTileHtml ? window.ceTileHtml() : "") + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + (window.bpTileHtml ? window.bpTileHtml() : "") + (window.lrTileHtml ? window.lrTileHtml() : "") + (window.lmTileHtml ? window.lmTileHtml() : "") + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
+  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + (window.ceTileHtml ? window.ceTileHtml() : "") + (window.acTileHtml ? window.acTileHtml() : "") + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + (window.bpTileHtml ? window.bpTileHtml() : "") + (window.lrTileHtml ? window.lrTileHtml() : "") + (window.lmTileHtml ? window.lmTileHtml() : "") + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
 }
 /* tap a tile: groups, then orders, then the order itself */
 let lastDetail = "";
@@ -2780,6 +2783,7 @@ function showDetail(kind){
   else if (kind === "reports") $("detailBody").innerHTML = repScreenHtml();
   else if (kind === "expenses") $("detailBody").innerHTML = expScreenHtml();
   else if (kind === "backup") $("detailBody").innerHTML = bakScreenHtml();
+  else if (kind === "accounts") { window.acOpen(); }
   else if (kind === "credits") { window.ceOpen(); }
   else if (kind === "losses") { window.ceLossOpen(); }
   else if (kind === "suppliers") { window.spOpen(); }
@@ -3036,8 +3040,10 @@ $("purRegBtn").addEventListener("click", () => {
 function showList(){ lastDetail = ""; $("formView").classList.add("hidden"); $("detailView").classList.add("hidden"); $("listView").classList.remove("hidden"); window.scrollTo(0, 0); }
 
 /* ---------- Form ---------- */
+const oldPay = new WeakSet();
 function openForm(order, createdAt){
   state = withPay(order); state.createdAt = createdAt || null;
+  (state.payments || []).concat(state.supplierPayments || []).forEach((q) => oldPay.add(q));
   $("formTitle").textContent = state.orderNo ? "Order " + state.orderNo : "New order";
   $("delBtn").classList.toggle("hidden", !state.orderNo);
   hideMsg($("formMsg")); $("custFound").textContent = "";
@@ -3562,17 +3568,19 @@ $("payCopy").addEventListener("click", () => payAction("copy"));
 $("payFill30").addEventListener("click", () => { const c = calc(state); state.payRequest.amount = String(Math.round(c.payable * 0.3)); state.payRequest.kind = "Token"; $("pr_amount").value = state.payRequest.amount; $("pr_kind").value = "Token"; });
 $("payFillBal").addEventListener("click", () => { const c = calc(state); state.payRequest.amount = String(Math.max(0, c.balance)); state.payRequest.kind = c.received > 0 ? "Balance" : "Token"; $("pr_amount").value = state.payRequest.amount; $("pr_kind").value = state.payRequest.kind; });
 $("rc_mode").innerHTML = opts(PAY_MODES, "UPI");
-function resetRecord(){ $("rc_amount").value = ""; $("rc_ref").value = ""; $("rc_date").value = todayISO(); $("rc_mode").value = "UPI"; }
+function resetRecord(){ try { window.acctFillRc(); } catch (e) {} $("rc_amount").value = ""; $("rc_ref").value = ""; $("rc_date").value = todayISO(); $("rc_mode").value = "UPI"; }
 $("rcBalance").addEventListener("click", () => { $("rc_amount").value = String(Math.max(0, calc(state).balance)); });
 $("rcAdd").addEventListener("click", async () => {
   hideMsg($("formMsg"));
   const a = num($("rc_amount").value);
   if (!(a > 0)) { show($("formMsg"), "Type the amount you received.", "err"); return; }
-  const c = calc(state), mode = $("rc_mode").value || "UPI";
+  const c = calc(state), mode = $("rc_mode").value || "UPI", acId = $("rc_acct").value || "";
+  if (window.acctNeed() && !acId) { show($("formMsg"), "Choose which of your accounts the money came in.", "err"); return; }
   const kind = a >= c.balance - 0.005 ? "Balance" : (state.payments.some((p) => num(p.amount) > 0) ? "Part payment" : "Token");
   let rcpt = "";
   try { rcpt = await nextReceiptNo("customer"); } catch (err) { console.error(err); show($("formMsg"), "That did not work. Check your connection and try again. Technical reason: " + String((err && (err.code || err.message)) || err).slice(0, 120), "err"); return; }
-  const line = { date: $("rc_date").value || todayISO(), kind, mode, amount: String(a), ref: $("rc_ref").value.trim(), rcpt, rcptTotal: String(a), rcptSplit: [{ no: state.orderNo || "", a }] };
+  window.acctRemember("c", acId);
+  const line = { date: $("rc_date").value || todayISO(), kind, mode, amount: String(a), ref: $("rc_ref").value.trim(), acct: acId, acctName: window.acctLabel(acId), rcpt, rcptTotal: String(a), rcptSplit: [{ no: state.orderNo || "", a }] };
   state.payments.push(line);
   const shot = ($("rc_file").files || [])[0], when = $("rc_date").value;
   resetRecord(); renderDynamic(); refresh();
@@ -3801,7 +3809,7 @@ function onEdit(e){
   const k = t.getAttribute("data-k");
   const val = t.type === "checkbox" ? t.checked : t.value;
   if (sec === "root") state[k] = val;
-  else if (t.hasAttribute("data-i")) state[sec][+t.getAttribute("data-i")][k] = val;
+  else if (t.hasAttribute("data-i")) { state[sec][+t.getAttribute("data-i")][k] = val; if (k === "acct") { state[sec][+t.getAttribute("data-i")].acctName = window.acctLabel(val); window.acctRemember(sec === "payments" ? "c" : "s", val); } }
   else state[sec][k] = val;
   if (t.id === "c_shipSame") $("shipBox").classList.toggle("hidden", t.checked);
   if (t.id === "r_status") { state.statusDates = state.statusDates || {}; if (!state.statusDates[state.status]) state.statusDates[state.status] = todayISO(); renderStatusDates(); }
@@ -3826,8 +3834,8 @@ $("formView").addEventListener("click", (e) => {
   if (add) {
     const sec = add.getAttribute("data-add");
     if (sec === "items") state.items.push(newItem(state.items[state.items.length - 1]));
-    if (sec === "payments") state.payments.push({ date: todayISO(), kind: state.payments.length ? "Part payment" : "Token", mode: "UPI", amount: "", ref: "" });
-    if (sec === "supplierPayments") state.supplierPayments.push({ date: todayISO(), mode: "UPI", amount: "", ref: "" });
+    if (sec === "payments") state.payments.push({ date: todayISO(), kind: state.payments.length ? "Part payment" : "Token", mode: "UPI", amount: "", ref: "", acct: window.acctLast("c"), acctName: window.acctLabel(window.acctLast("c")) });
+    if (sec === "supplierPayments") state.supplierPayments.push({ date: todayISO(), mode: "UPI", amount: "", ref: "", acct: window.acctLast("s"), acctName: window.acctLabel(window.acctLast("s")) });
     renderDynamic(); refresh();
   }
   if (rm) {
@@ -3875,6 +3883,7 @@ async function persistOrder(){
   if (phone.length < 10 || phone.length > 15) throw new UserError("Enter the customer's WhatsApp number (10 digits).");
   const items = state.items.filter((it) => (it.name || "").trim() || it.qty || it.custRate || it.supRate).map(clean);
   if (!items.length) throw new UserError("Add at least one product.");
+  if (window.acctNeed()) { for (const z of [["payments", "received in"], ["supplierPayments", "paid from"]]) { const bad = (state[z[0]] || []).findIndex((q) => num(q.amount) > 0 && !oldPay.has(q) && !q.acct); if (bad >= 0) throw new UserError("Choose which of your accounts the " + (z[0] === "payments" ? "customer payment" : "supplier payment") + " " + (bad + 1) + " was " + z[1] + "."); } }
   const sGst = String((state.supplier || {}).gstin || "").trim().toUpperCase();
   if (sGst && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(sGst)) throw new UserError("The supplier GST number does not look right. It has 15 letters and numbers, like 29ABCDE1234F1Z5. Leave it empty if you do not have it.");
   state.supplier.gstin = sGst;
@@ -4630,8 +4639,8 @@ window.naRender = naRender; window.naReset = () => { NA.fk = ""; NA.fm = null; N
 /* ---------- One receipt, many payments, many screenshots, spread across many orders (customer R- and supplier S-) ---------- */
 const MP = { c: null, s: null }, MAXF = 5, PMAX = 6, MAXB = 5;
 const sideName = { c: "customer", s: "supplier" };
-const mkPay = (d) => ({ amt: "", mode: "UPI", date: d || todayISO(), ref: "", F: [] });
-const fresh = (key, rows) => ({ key, rows, pays: [mkPay()], al: {}, err: "", busy: false, prog: "", pick: -1 });
+const mkPay = (d, side) => ({ amt: "", mode: "UPI", acct: window.acctLast(side || "c"), date: d || todayISO(), ref: "", F: [] });
+const fresh = (key, rows, side) => ({ key, rows, pays: [mkPay("", side)], al: {}, err: "", busy: false, prog: "", pick: -1 });
 const rowsOf = (S, n) => S.al[n] || (S.al[n] = []);
 const amtOf = (p) => r2(num(p.amt));
 const ordTot = (S, n) => r2(rowsOf(S, n).reduce((a, r) => a + num(r.a), 0));
@@ -4648,6 +4657,7 @@ function html(side){
   S.pays.forEach((p, i) => {
     h += '<div style="' + B + GRN + '"><div style="display:flex;justify-content:space-between;align-items:center"><b>Payment ' + (i + 1) + '</b>' + (S.pays.length > 1 ? '<button type="button" class="small" data-mp="rm" data-i="' + i + '">Remove</button>' : "") + '</div>' +
       '<div class="two"><div><label>Amount (&#8377;)</label>' + inp("amt" + i, 'data-mpk="amt" data-i="' + i + '" type="text" inputmode="decimal"', p.amt) + '</div><div><label>Paid by</label><select data-mpk="mode" data-i="' + i + '" style="width:100%">' + opts(PAY_MODES, p.mode) + '</select></div></div>' +
+      '<label>' + (side === "c" ? "Received in which of our accounts?" : "Paid from which of our accounts?") + '</label><select data-mpk="acct" data-i="' + i + '" style="width:100%">' + window.acctOptsHtml(p.acct) + '</select>' +
       '<div class="two"><div><label>Date</label>' + inp("date" + i, 'data-mpk="date" data-i="' + i + '" type="date"', p.date) + '</div><div><label>Reference <span class="hint">(optional)</span></label>' + inp("ref" + i, 'data-mpk="ref" data-i="' + i + '" type="text"', p.ref) + '</div></div>' +
       p.F.map((f, j) => '<div class="lnk"><span style="min-width:0;overflow-wrap:anywhere">' + e(f.name.slice(0, 26)) + ' &middot; ' + Math.max(1, Math.round(f.size / 1024)) + ' KB</span><button type="button" class="small" data-mp="rf" data-i="' + i + '" data-j="' + j + '">Remove</button></div>').join("") +
       (p.F.length < MAXF ? '<button type="button" class="small" data-mp="af" data-i="' + i + '" style="margin-top:8px">+ Add screenshot' + (p.F.length ? " (" + p.F.length + " added)" : "") + '</button>' : '<p class="hint">' + MAXF + ' screenshots is the most for one payment.</p>') + '</div>';
@@ -4675,7 +4685,7 @@ function draw(side){
   if (id) { const n = box.querySelector('[data-mpid="' + id + '"]'); if (n) { n.focus(); try { n.setSelectionRange(n.value.length, n.value.length); } catch (x) {} } }
 }
 window.mpPanel = function(side, rows, key){
-  if (!MP[side] || MP[side].key !== key || MP[side].rows.length !== rows.length || MP[side].rows.some((r, i) => r.no !== rows[i].no)) MP[side] = fresh(key, rows); else MP[side].rows = rows;
+  if (!MP[side] || MP[side].key !== key || MP[side].rows.length !== rows.length || MP[side].rows.some((r, i) => r.no !== rows[i].no)) MP[side] = fresh(key, rows, side); else MP[side].rows = rows;
   return '<div id="mp_' + side + '">' + html(side) + '</div>';
 };
 const sideOf = (t) => { const b = t.closest && t.closest("[id^=mp_]"); return b && /^mp_[cs]$/.test(b.id) ? b.id.slice(3) : ""; };
@@ -4693,10 +4703,11 @@ document.addEventListener("change", (ev) => { const t = ev.target, side = t && s
     t.value = ""; draw(side); return; }
   const k = t.getAttribute("data-mpk"); if (!k) return;
   if (k === "mode") { S.pays[+t.getAttribute("data-i")].mode = t.value; draw(side); }
+  else if (k === "acct") { S.pays[+t.getAttribute("data-i")].acct = t.value; window.acctRemember(side, t.value); S.err = ""; }
   else if (k === "rp") { rowsOf(S, t.getAttribute("data-o"))[+t.getAttribute("data-j")].p = +t.value; S.err = ""; draw(side); } });
 document.addEventListener("click", (ev) => { const b = ev.target && ev.target.closest && ev.target.closest("[data-mp]"), side = b && sideOf(b); if (!side) return; const S = MP[side], a = b.getAttribute("data-mp"); if (S.busy) return;
   const i = +b.getAttribute("data-i"), o = b.getAttribute("data-o"), j = +b.getAttribute("data-j"); S.err = "";
-  if (a === "ap") S.pays.push(mkPay(S.pays[S.pays.length - 1].date));
+  if (a === "ap") S.pays.push(mkPay(S.pays[S.pays.length - 1].date, side));
   else if (a === "rm") { S.pays.splice(i, 1); S.al = {}; }
   else if (a === "rf") S.pays[i].F.splice(j, 1);
   else if (a === "af") { S.pick = i; $("mpFile").click(); return; }
@@ -4711,6 +4722,7 @@ async function save(side){
   const fail = (m) => { S.err = m; draw(side); const el = $("mpErr"); if (el && el.scrollIntoView) el.scrollIntoView({ block: "center" }); };
   const pays = S.pays;
   if (pays.some((p) => !(amtOf(p) > 0))) return fail("Every payment needs an amount. Remove the empty payment or type its amount.");
+  if (window.acctNeed() && pays.some((p) => !p.acct)) return fail("Choose " + (isC ? "which of your accounts received" : "which of your accounts paid") + " every payment.");
   const orderErr = S.rows.find((o) => ordTot(S, o.no) > o.bal + 0.005); if (orderErr) return fail(orderErr.no + ": you gave it " + inr(ordTot(S, orderErr.no)) + " but only " + inr(orderErr.bal) + (isC ? " is pending." : " is left to pay.") + " Lower that share.");
   for (let i = 0; i < pays.length; i++) { const d = r2(amtOf(pays[i]) - payUsed(S, i)); if (Math.abs(d) > 0.009) return fail("Payment " + (i + 1) + (d > 0 ? " still has " + inr(d) + " not given to any order." : " is given " + inr(-d) + " more than it has.")); }
   const L = lines(S); if (!L.length) return fail("Give the payments to the orders, or tap Fill oldest first.");
@@ -4728,7 +4740,7 @@ async function save(side){
       const o = orders.find((q) => q.orderNo === ro.no); if (!o) continue; k++; S.prog = "Saving order " + k + " of " + involved.length + " (" + o.orderNo + ")..."; if ($("mpProg")) $("mpProg").textContent = S.prog;
       let add = [], used = 0; const had0 = (o.payments || []).some((q) => num(q.amount) > 0), bal0 = isC ? calc(o).balance : 0;
       for (let i = 0; i < n; i++) { const a = r2(rowsOf(S, ro.no).filter((r) => +r.p === i).reduce((s, r) => s + num(r.a), 0)); if (!(a > 0)) continue; const p = pays[i];
-        const line = { date: p.date || todayISO(), mode: p.mode || "UPI", amount: String(a), ref: String(p.ref || "").trim(), rcpt, rcptTotal: String(amtOf(p)), rcptSplit: splitOf(i), rcptPay: i, rcptN: n, rcptAll: String(total) };
+        const line = { date: p.date || todayISO(), mode: p.mode || "UPI", amount: String(a), ref: String(p.ref || "").trim(), acct: p.acct || "", acctName: window.acctLabel(p.acct || ""), rcpt, rcptTotal: String(amtOf(p)), rcptSplit: splitOf(i), rcptPay: i, rcptN: n, rcptAll: String(total) };
         if (isC) line.kind = a >= r2(bal0 - used) - 0.005 ? "Balance" : (had0 || add.length ? "Part payment" : "Token");
         if (ptr[i].length) { line.rcptFile = ptr[i][0]; line.rcptFiles = ptr[i]; }
         used = r2(used + a); add.push(line); }
@@ -4778,7 +4790,7 @@ function openOthers(o){ return orders.filter((x) => x.orderNo !== o.orderNo && g
 function allocate(o, amount){ let left = r2(amount); const rows = []; openOthers(o).forEach((x) => { if (left <= 0.5) return; const a = Math.min(left, r2(calc(x).balance)); if (a > 0) { rows.push({ o: x, amt: r2(a) }); left = r2(left - a); } }); return { rows, left: Math.max(0, left) }; }
 
 /* ---------- credit entry screen ---------- */
-const blank = () => ({ view: "list", q: "", ord: "", oq: "", why: "short", li: 0, qty: "", amt: "", how: "refund", mode: "UPI", date: todayISO(), note: "", stock: false, sup: true, claim: "", claimTouched: false, err: "", busy: false, done: null, cancel: "" });
+const blank = () => ({ acct: "", view: "list", q: "", ord: "", oq: "", why: "short", li: 0, qty: "", amt: "", how: "refund", mode: "UPI", date: todayISO(), note: "", stock: false, sup: true, claim: "", claimTouched: false, err: "", busy: false, done: null, cancel: "" });
 let C = blank();
 const ordOf = () => orders.find((o) => o.orderNo === C.ord);
 function comp(){
@@ -4820,7 +4832,7 @@ function formHtml(){
   if (k.credit > 0 && k.over > 0) {
     h += '<h3 style="margin:1rem 0 .2rem">What do we do with the money?</h3><div class="hint">The customer has already paid ' + inr(k.over) + ' more than the new total.</div><div class="dchips">' + HOW.map((w) => '<button type="button" data-ce="how" data-t="' + w[0] + '" class="' + (C.how === w[0] ? "on" : "") + '">' + w[1] + '</button>').join("") + '</div>';
     out = k.over;
-    if (C.how === "refund") h += '<label for="ceMode">Money returned by</label><select id="ceMode">' + PAY_MODES.map((m) => '<option' + (m === C.mode ? " selected" : "") + '>' + m + '</option>').join("") + '</select><div class="hint">' + inr(out) + ' goes back to the customer. Attach your payment screenshot on the order page if you want it kept.</div>';
+    if (C.how === "refund") h += '<label for="ceMode">Money returned by</label><select id="ceMode">' + PAY_MODES.map((m) => '<option' + (m === C.mode ? " selected" : "") + '>' + m + '</option>').join("") + '</select><label for="ceAcct">Paid from which of our accounts?</label><select id="ceAcct">' + window.acctOptsHtml(C.acct || window.acctLast("s")) + '</select><div class="hint">' + inr(out) + ' goes back to the customer. Attach your payment screenshot on the order page if you want it kept.</div>';
     if (C.how === "adj") { al = allocate(o, out); h += '<div class="hint" style="margin:.4rem 0">' + (al.rows.length ? "Applied to the customer's other open orders, oldest first:" : "The customer has no other open order with a balance.") + '</div>' + al.rows.map((r) => '<div class="exr1"><span>Order ' + esc(r.o.orderNo) + '</span><span><b>' + inr(r.amt) + '</b></span></div>').join("") + (al.left > 0.5 ? '<div class="hint">' + inr(al.left) + ' stays as advance for this customer.</div>' : ""); }
     if (C.how === "adv") h += '<div class="hint">' + inr(out) + ' is kept as advance for this customer. Use it later from the credit list.</div>';
   } else if (k.credit > 0) h += '<div class="note-ok hint" style="margin:.8rem 0"><b>The customer has not paid this much yet</b>, so the credit simply lowers what they still owe.</div>';
@@ -4859,12 +4871,14 @@ function doneHtml(){
 function ceOpen(){ C = blank(); $("detailBody").innerHTML = ""; draw(); }
 async function save(){
   if (C.busy) return; const k = comp(); if (!k) return; C.err = k.err; if (k.err) { draw(); const el = $("ceErr"); if (el) el.scrollIntoView({ block: "center" }); return; }
+  const acId = C.acct || window.acctLast("s");
+  if (k.over > 0 && C.how === "refund" && window.acctNeed() && !acId) { C.err = "Choose which of your accounts the refund is paid from."; draw(); return; }
   C.busy = true; C.err = ""; draw();
   const o = k.o, c = k.c, no = nextNo(), eid = "ce" + Date.now().toString(36);
   let how = "bal", out = 0, al = null; if (k.over > 0) { how = C.how; out = k.over; }
   const e = { id: eid, no, date: C.date, why: C.why, whyLabel: WHYL[C.why], credit: r2(k.credit), how, refunded: 0, held: 0, applied: [], stock: k.stockVal, note: C.note.trim(), createdAt: new Date().toISOString() };
   if (C.why === "short") { e.qty = String(num(C.qty)) + " " + (k.it.unit || "Pcs") + " of " + String(k.it.name || "item"); }
-  if (how === "refund") { e.refunded = out; e.mode = C.mode; }
+  if (how === "refund") { e.refunded = out; e.mode = C.mode; e.acct = acId; e.acctName = window.acctLabel(acId); window.acctRemember("s", acId); }
   else if (how === "adv") { e.held = out; }
   else if (how === "adj") { al = allocate(o, out); e.held = r2(al.left); e.applied = al.rows.map((r) => ({ to: r.o.orderNo, amount: r.amt, date: C.date, ref: no })); }
   if (k.sup) { const claim = C.sup ? Math.max(0, num(k.claim)) : 0; e.sup = { name: String((o.supplier || {}).name).trim(), lot: lotsOf(o).join(", "), claim, status: C.sup && claim > 0 ? "Waiting" : "Not claimed", date: C.date }; }
@@ -5023,9 +5037,85 @@ document.addEventListener("change", (e) => {
   if (t.id === "ceLi") { C.li = Number(t.value) || 0; C.claimTouched = false; draw(); }
   else if (t.id === "ceDate") C.date = t.value;
   else if (t.id === "ceMode") C.mode = t.value;
+  else if (t.id === "ceAcct") C.acct = t.value;
   else if (t.id === "ceStock") { C.stock = t.checked; if (t.checked) C.sup = false; draw(); }
   else if (t.id === "ceSup") { C.sup = t.checked; draw(); }
 });
+})();
+
+
+/* ===== Our accounts on every payment ===== */
+(function(){
+let A = { list: [], loaded: false };
+const TYPES = ["Current", "Savings"];
+const lbl = (a) => a.type + " · " + a.holder + (a.bank ? " (" + a.bank + ")" : "");
+const active = () => A.list.filter((a) => !a.off);
+const byId = (id) => A.list.find((a) => a.id === id);
+window.acctNeed = () => active().length > 0;
+window.acctLabel = (id) => { const a = byId(id); return a ? lbl(a) : ""; };
+const KEY = (s) => "ak_last_acct_" + s;
+window.acctLast = (s) => { try { const v = localStorage.getItem(KEY(s)); return v && byId(v) && !byId(v).off ? v : ""; } catch (e) { return ""; } };
+window.acctRemember = (s, id) => { try { if (id) localStorage.setItem(KEY(s), id); } catch (e) {} };
+window.acctOptsHtml = (sel) => '<option value="">' + (active().length ? "Choose account" : "No accounts yet (add them in Accounts)") + '</option>' + active().map((a) => '<option value="' + esc(a.id) + '"' + (a.id === sel ? " selected" : "") + '>' + esc(lbl(a)) + '</option>').join("") + (sel && byId(sel) && byId(sel).off ? '<option value="' + esc(sel) + '" selected>' + esc(lbl(byId(sel))) + ' (closed)</option>' : "");
+window.acctFillRc = () => { const el = $("rc_acct"); if (!el) return; const keep = el.value || window.acctLast("c"); el.innerHTML = window.acctOptsHtml(keep); };
+window.acctLoad = async () => {
+  try { const s = await getDoc(doc(db, "settings", "accounts")); A.list = s.exists() && Array.isArray(s.data().list) ? s.data().list.filter((a) => a && a.id && a.holder) : []; A.loaded = true; try { window.acctFillRc(); } catch (e) {} return true; }
+  catch (e) { console.error(e); return false; }
+};
+async function persist(list){ await setDoc(doc(db, "settings", "accounts"), { list, updatedAt: serverTimestamp() }); A.list = list; }
+const fd = (s) => { try { return fmtDate(s); } catch (e) { return s || "-"; } };
+let T = { period: "month", from: "", to: "", open: "", msg: "", err: "", edit: "", adding: false };
+const rng = () => repRangeFor(T.period, T.from, T.to);
+function lines(r){
+  const L = [];
+  orders.filter((o) => o.status !== "Cancelled").forEach((o) => {
+    const who = String((o.customer || {}).name || (o.customer || {}).firm || "").trim() || "Customer", sup = String((o.supplier || {}).name || "").trim() || "Supplier";
+    (o.payments || []).forEach((p) => { if (num(p.amount) > 0 && String(p.date || "") >= r.from && String(p.date || "") <= r.to) L.push({ side: "in", acct: p.acct || "", name: p.acctName || "", amt: num(p.amount), date: p.date || "", mode: p.mode || "", who, ord: o.orderNo }); });
+    (o.supplierPayments || []).forEach((p) => { if (num(p.amount) > 0 && String(p.date || "") >= r.from && String(p.date || "") <= r.to) L.push({ side: "out", acct: p.acct || "", name: p.acctName || "", amt: num(p.amount), date: p.date || "", mode: p.mode || "", who: sup, ord: o.orderNo }); });
+    (o.credits || []).forEach((e) => { if (e && !e.cancelled && num(e.refunded) > 0 && String(e.date || "") >= r.from && String(e.date || "") <= r.to) L.push({ side: "out", acct: e.acct || "", name: e.acctName || "", amt: num(e.refunded), date: e.date || "", mode: e.mode || "", who: who + " (refund " + e.no + ")", ord: o.orderNo }); });
+  });
+  return L;
+}
+function html(){
+  const r = rng(), L = lines(r), groups = {};
+  L.forEach((x) => { const k = x.acct || "none"; const g = groups[k] || (groups[k] = { k, name: x.acct ? (window.acctLabel(x.acct) || x.name || "Account") : "No account noted", inn: 0, out: 0, n: 0, items: [] }); if (x.side === "in") g.inn += x.amt; else g.out += x.amt; g.n++; g.items.push(x); });
+  A.list.forEach((a) => { if (!groups[a.id] && !a.off) groups[a.id] = { k: a.id, name: lbl(a), inn: 0, out: 0, n: 0, items: [] }; });
+  const gs = Object.values(groups).sort((a, b) => (a.k === "none") - (b.k === "none") || a.name.localeCompare(b.name));
+  const money = (n) => inr(r2(n));
+  let h = '<h2 style="margin-top:0">Accounts</h2><p class="hint">Which of your own accounts every payment went through. Private to you. Customers and suppliers never see this.</p><div class="dchips">' + REP_PERIODS.map((p) => '<button type="button" data-ac="period" data-t="' + p[0] + '" class="' + (T.period === p[0] ? "on" : "") + '">' + p[1] + '</button>').join("") + '</div>' +
+    (T.period === "custom" ? '<div class="ocard" style="cursor:default;margin:.3rem 0"><label for="ac_from">From</label><input id="ac_from" type="date" value="' + esc(T.from) + '"><label for="ac_to">To</label><input id="ac_to" type="date" value="' + esc(T.to) + '"></div>' : "") +
+    '<p class="hint">' + esc(r.label) + '</p>';
+  h += gs.length ? gs.map((g) => '<div class="ocard" style="cursor:default"><div class="exr1"><b>' + esc(g.name) + '</b><button type="button" class="small" style="margin:0;padding:.3rem .7rem" data-ac="open" data-t="' + esc(g.k) + '">' + (T.open === g.k ? "Hide" : "See payments") + '</button></div><div class="exr1" style="margin-top:.3rem"><span>Received from customers</span><span style="color:#0d6b33"><b>' + money(g.inn) + '</b></span></div><div class="exr1"><span>Paid to suppliers and refunds</span><span style="color:#a82a1c"><b>' + money(g.out) + '</b></span></div><div class="exr1"><span><b>Net movement</b></span><span><b>' + money(g.inn - g.out) + '</b></span></div>' +
+    (T.open === g.k ? '<div style="margin-top:.5rem">' + g.items.sort((a, b) => String(b.date).localeCompare(String(a.date))).map((x) => '<div class="exr1" style="margin-top:.3rem"><span>' + esc(fd(x.date)) + " · " + esc(x.who) + '<div class="hint" style="margin:0">Order ' + esc(x.ord) + " · " + esc(x.mode) + '</div></span><span style="color:' + (x.side === "in" ? "#0d6b33" : "#a82a1c") + '">' + (x.side === "in" ? "+" : "-") + money(x.amt) + '</span></div>').join("") + '</div>' : "") + '</div>').join("") : '<p class="hint">No payments in this period.</p>';
+  h += '<h3 style="margin:1.2rem 0 .2rem">My accounts</h3><p class="hint">Add each account once. Never type account numbers, only a name to recognise it. Closed accounts stay on old payments.</p>' + (T.msg ? '<p class="hint" style="font-weight:600;color:#0d6b33">' + esc(T.msg) + '</p>' : "") + (T.err ? '<p class="hint" style="font-weight:600;color:#a82a1c">' + esc(T.err) + '</p>' : "");
+  h += A.list.length ? A.list.map((a) => (T.edit === a.id ? form(a) : '<div class="ocard" style="cursor:default' + (a.off ? ";opacity:.6" : "") + '"><div class="exr1"><b>' + esc(lbl(a)) + '</b>' + (a.off ? '<span class="pill">Closed</span>' : "") + '</div><div class="bizbtn"><button type="button" class="small" data-ac="edit" data-t="' + esc(a.id) + '">Edit</button><button type="button" class="small" data-ac="' + (a.off ? "on" : "off") + '" data-t="' + esc(a.id) + '">' + (a.off ? "Use again" : "Close account") + '</button></div></div>')).join("") : '<p class="hint">No accounts yet. Add your first one below.</p>';
+  h += T.adding ? form({ id: "", holder: "", type: "Current", bank: "" }) : '<button type="button" class="small primary" data-ac="add" style="width:100%">Add an account</button>';
+  return h;
+}
+function form(a){
+  return '<div class="ocard" style="cursor:default"><label for="ac_h">Whose account is it in your organisation?</label><input id="ac_h" type="text" maxlength="40" placeholder="AK Brands Marketing, Abdul..." value="' + esc(a.holder) + '"><label for="ac_t">Type</label><select id="ac_t">' + TYPES.map((t) => '<option' + (t === a.type ? " selected" : "") + '>' + t + '</option>').join("") + '</select><label for="ac_b">Bank name <span class="hint">(optional)</span></label><input id="ac_b" type="text" maxlength="30" placeholder="HDFC" value="' + esc(a.bank || "") + '"><div class="bizbtn"><button type="button" class="small primary" data-ac="save" data-t="' + esc(a.id) + '">Save account</button><button type="button" class="small" data-ac="cancel">Cancel</button></div></div>';
+}
+function draw(){ const b = $("detailBody"); if (b) b.innerHTML = '<div id="acRoot">' + html() + '</div>'; }
+async function open(){ T.msg = ""; T.err = ""; T.edit = ""; T.adding = false; T.open = ""; draw(); await window.acctLoad(); if ($("acRoot")) draw(); }
+window.acOpen = open;
+window.acTileHtml = () => '<button type="button" class="tile wide" data-tile="accounts"><small>Accounts</small><b>' + (active().length ? active().length + (active().length === 1 ? " account" : " accounts") + " · totals and my accounts" : "Add your Current and Savings accounts") + '</b><span class="go">Which account every payment went through. Tap to open</span></button>';
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest && e.target.closest("[data-ac]"); if (!b || !$("acRoot")) return; const a = b.getAttribute("data-ac"), t = b.getAttribute("data-t") || "";
+  if (a === "period") { T.period = t; draw(); return; } if (a === "open") { T.open = T.open === t ? "" : t; draw(); return; }
+  if (a === "add") { T.adding = true; T.edit = ""; T.err = ""; draw(); return; } if (a === "cancel") { T.adding = false; T.edit = ""; T.err = ""; draw(); return; }
+  if (a === "edit") { T.edit = t; T.adding = false; T.err = ""; draw(); return; }
+  if (a === "off" || a === "on") { const list = A.list.map((x) => x.id === t ? Object.assign({}, x, { off: a === "off" }) : x); try { await persist(list); T.msg = a === "off" ? "Account closed. Old payments keep it." : "Account is in use again."; T.err = ""; } catch (er) { console.error(er); T.err = "That did not save. " + saveWhy(er); } draw(); try { renderTiles(); } catch (x) {} return; }
+  if (a === "save") {
+    const holder = String(($("ac_h") || {}).value || "").trim(), type = ($("ac_t") || {}).value || "Current", bank = String(($("ac_b") || {}).value || "").trim();
+    if (!holder) { T.err = "Type whose account it is."; draw(); return; }
+    if (/\d{9,}/.test(holder + " " + bank)) { T.err = "Please do not type account numbers. Only a name to recognise the account."; draw(); return; }
+    const list = t ? A.list.map((x) => x.id === t ? Object.assign({}, x, { holder, type, bank }) : x) : A.list.concat([{ id: "ac" + Date.now().toString(36), holder, type, bank }]);
+    if (list.some((x, i) => list.findIndex((y) => y.type === x.type && y.holder.toLowerCase() === x.holder.toLowerCase() && String(y.bank || "").toLowerCase() === String(x.bank || "").toLowerCase()) !== i)) { T.err = "That account is already in the list."; draw(); return; }
+    try { await persist(list); T.msg = "Account saved."; T.err = ""; T.edit = ""; T.adding = false; } catch (er) { console.error(er); T.err = "That did not save. " + saveWhy(er); }
+    draw(); try { renderTiles(); } catch (x) {} return;
+  }
+});
+document.addEventListener("change", (e) => { const t = e.target; if (t && (t.id === "ac_from" || t.id === "ac_to") && $("acRoot")) { T.from = String(($("ac_from") || {}).value || ""); T.to = String(($("ac_to") || {}).value || ""); draw(); } });
 })();
 
 
