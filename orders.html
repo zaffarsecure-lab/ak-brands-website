@@ -203,6 +203,7 @@ button.dhb{cursor:pointer}
 .pocv{background:#e9eded;border-radius:10px;padding:.4rem;margin-top:.5rem;display:flex;justify-content:center;overflow:hidden}
 .pocv canvas{touch-action:none;display:block;cursor:crosshair;max-width:100%}
 .bakT{border-color:#1f5fae}.bakT.late{border:2px solid var(--bad);background:#fdf0ee}.bakT.late b{color:var(--bad)}
+.lossT{background:linear-gradient(135deg,#6b1414,#b3261e);border:0}.lossT small{color:#ffd4cf}.lossT b{color:#fff}.lossT .go{color:#ffe3e0}
 .expT{background:linear-gradient(135deg,#6b3a12,#c9792b);border:0}.expT small{color:#ffe3c4}.expT b{color:#fff}.expT .go{color:#ffeedb}
 .exr1{display:flex;justify-content:space-between;gap:.6rem}.exrow{padding:.7rem .8rem}
 .exbar{height:6px;border-radius:4px;background:#e5eceb;margin:.15rem 0 .2rem;overflow:hidden}.exbar i{display:block;height:100%;background:#c9792b;border-radius:4px}
@@ -787,7 +788,7 @@ function summaryHtml(c){
     (c.tax && c.mode === "excl" ? row("GST added", inr(c.tax)) : "") +
     (c.freightTotal ? row("Freight added to bill", inr(c.freightTotal)) : "") +
     (c.chargesBilled ? row("Additional charges added to bill", inr(c.chargesBilled)) : "") +
-    row("Customer payable", inr(c.payable), "sep") + (c.tax && c.mode === "incl" ? row("of which GST", inr(c.tax)) : "") + row("Received so far", inr(c.received)) +
+    row("Customer payable", inr(c.payable), "sep") + (c.tax && c.mode === "incl" ? row("of which GST", inr(c.tax)) : "") + (c.credit ? row("Credit entries", "-" + inr(c.credit)) : "") + row("Received so far", inr(c.received)) +
     row(c.balance < 0 ? "Overpaid by" : "Balance due", inr(Math.abs(c.balance)), "sep") + row("Customer payment", c.payStatus) +
     row("Supplier total (private)", inr(c.sup), "sep") + row("Paid to supplier", inr(c.supPaid)) + row("Supplier due", inr(Math.max(0, c.supDue))) + row("Supplier payment", c.supStatus) +
     (c.freightCost ? row("Freight (our cost)", inr(c.freightCost)) : "") +
@@ -1153,7 +1154,7 @@ $("r_gstMode").innerHTML = gstOpts; $("b_gstMode").innerHTML = gstOpts;
 let linkPairs = [];
 let linkIndex = buildLinkIndex([], []);
 const rebuildLinks = () => { linkIndex = buildLinkIndex(orders, linkPairs); };
-function withPay(o){ o.otherCharges = Array.isArray(o.otherCharges) ? o.otherCharges : []; o.statusDates = (o.statusDates && typeof o.statusDates === "object") ? o.statusDates : {}; o.payRequest = Object.assign({ amount: "", kind: "Token", active: false, accountId: "main", flex: true }, o.payRequest || {}); o.files = Array.isArray(o.files) ? o.files : []; return o; }
+function withPay(o){ o.otherCharges = Array.isArray(o.otherCharges) ? o.otherCharges : []; o.credits = Array.isArray(o.credits) ? o.credits : []; o.statusDates = (o.statusDates && typeof o.statusDates === "object") ? o.statusDates : {}; o.payRequest = Object.assign({ amount: "", kind: "Token", active: false, accountId: "main", flex: true }, o.payRequest || {}); o.files = Array.isArray(o.files) ? o.files : []; return o; }
 let state = withPay(newOrder());
 let orders = [];
 let lots = [];
@@ -1181,7 +1182,7 @@ onAuthStateChanged(auth, (user) => {
 
 /* ---------- Loading ---------- */
 let loadedOnce = false;
-const mapOrderDoc = (d) => { const x = fromDoc(d.id, d.data()); x.payRequest = d.data().payRequest || null; x.files = d.data().files || []; x.statusDates = d.data().statusDates || {}; x.otherCharges = d.data().otherCharges || []; return withPay(x); };
+const mapOrderDoc = (d) => { const x = fromDoc(d.id, d.data()); x.payRequest = d.data().payRequest || null; x.files = d.data().files || []; x.statusDates = d.data().statusDates || {}; x.otherCharges = d.data().otherCharges || []; x.credits = Array.isArray(d.data().credits) ? d.data().credits : []; return withPay(x); };
 /* After the first full load, a refresh reads only the order you just worked on (1 read), not every order, customer and lot again. */
 async function loadAll(full, onlyNo){
   const no = onlyNo || (state && state.orderNo);
@@ -1193,7 +1194,7 @@ async function loadAll(full, onlyNo){
   }
   try {
     const [o, c, l, lk] = await Promise.all([
-      getDocs(query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(500))),
+      getDocs(query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(3000))),
       getDocs(collection(db, "customers")),
       getDocs(collection(db, "lots")),
       getDoc(doc(db, "settings", "doclinks"))
@@ -2417,14 +2418,14 @@ function expListHtml(){
   return f.length ? f.map(expRowHtml).join("") : '<p class="hint">' + (all.length ? "Nothing matches that search." : "No expenses in this period yet.") + '</p>';
 }
 function expScreenHtml(){
-  const r = expRange(), list = expIn(r), total = r2(list.reduce((a, e) => a + e.amount, 0)), os = orders.filter((o) => o.status !== "Cancelled" && o.orderDate >= r.from && o.orderDate <= r.to), profit = r2(os.reduce((a, o) => a + calc(o).profit, 0)), net = r2(profit - total);
+  const r = expRange(), list = expIn(r), total = r2(list.reduce((a, e) => a + e.amount, 0)), os = orders.filter((o) => o.status !== "Cancelled" && o.orderDate >= r.from && o.orderDate <= r.to), profit = r2(os.reduce((a, o) => a + calc(o).profit, 0)), lossT = window.ceLossIn ? window.ceLossIn(r) : 0, net = r2(profit - total - lossT);
   const by = {}; list.forEach((e) => { by[e.cat] = (by[e.cat] || 0) + e.amount; }); const cats = Object.keys(by).sort((a, b) => by[b] - by[a]);
   const ed = expSt.editing ? expAll().find((e) => e.id === expSt.editing) : null, v = ed || { date: todayISO(), cat: "", amount: "", to: "", mode: "UPI", note: "", lot: "", repeat: false };
   const rc = expRepeatList().length;
   const chips = '<div class="dchips">' + REP_PERIODS.map((p) => '<button type="button" data-exp="period" data-t="' + p[0] + '" class="' + (expSt.period === p[0] ? "on" : "") + '">' + p[1] + '</button>').join("") + '</div>';
   return '<h2 style="margin-top:0">Expenses</h2><p class="hint">Salaries, marketing, advertising and other business costs. They are private to you. The reports take them off your profit.</p>' + chips +
     (expSt.period === "custom" ? '<div class="ocard" style="margin:.3rem 0"><label for="ex_from">From</label><input id="ex_from" type="date" value="' + esc(expSt.from) + '"><label for="ex_to2">To</label><input id="ex_to2" type="date" value="' + esc(expSt.to) + '"></div>' : "") +
-    '<div class="dk-grid"><div class="dk" style="--c:#c9792b"><small>Expenses</small><b>' + inr(total) + '</b><span class="dsub"><span>' + list.length + (list.length === 1 ? " entry" : " entries") + '</span></span></div><div class="dk" style="--c:#7a4fd1"><small>Profit before expenses</small><b>' + inr(profit) + '</b><span class="dsub"><span>from ' + os.length + (os.length === 1 ? " order" : " orders") + '</span></span></div><div class="dk" style="--c:' + (net < 0 ? "#a82a1c" : "#12803f") + '"><small>Net profit</small><b>' + inr(net) + '</b><span class="dsub"><span>after expenses</span></span></div></div>' +
+    '<div class="dk-grid"><div class="dk" style="--c:#c9792b"><small>Expenses</small><b>' + inr(total) + '</b><span class="dsub"><span>' + list.length + (list.length === 1 ? " entry" : " entries") + '</span></span></div><div class="dk" style="--c:#7a4fd1"><small>Profit before expenses</small><b>' + inr(profit) + '</b><span class="dsub"><span>from ' + os.length + (os.length === 1 ? " order" : " orders") + '</span></span></div><div class="dk" style="--c:#a82a1c"><small>Credit losses</small><b>' + inr(lossT) + '</b><span class="dsub"><span>shortage, damage, returns</span></span></div><div class="dk" style="--c:' + (net < 0 ? "#a82a1c" : "#12803f") + '"><small>Net profit</small><b>' + inr(net) + '</b><span class="dsub"><span>after expenses and losses</span></span></div></div>' +
     (cats.length ? '<div class="ocard"><b>By category</b>' + cats.map((c) => '<div class="exr1" style="margin-top:.35rem"><span>' + esc(c) + '</span><span><b>' + inr(by[c]) + '</b> <span class="hint">' + Math.round(by[c] / total * 100) + '%</span></span></div><div class="exbar"><i style="width:' + Math.max(2, Math.round(by[c] / total * 100)) + '%"></i></div>').join("") + '</div>' : "") +
     '<details class="ocard" id="exForm"' + (ed || expSt.open ? " open" : "") + '><summary><b>' + (ed ? "Edit this expense" : "Add an expense") + '</b></summary>' +
     '<label for="ex_date">Date</label><input id="ex_date" type="date" value="' + esc(v.date) + '"><label for="ex_cat">Category</label><input id="ex_cat" type="text" list="dlExpCat" maxlength="40" placeholder="Salaries, Advertising..." value="' + esc(v.cat) + '"><datalist id="dlExpCat">' + EXP_CATS.map((c) => '<option value="' + esc(c) + '"></option>').join("") + '</datalist>' +
@@ -2496,11 +2497,12 @@ function repTables(os, which, exps){
     m.orders++; m.goods += c.taxable; m.fr += fTaxable; m.ch += c.chargesTaxable; m.gst += c.tax; m.tot += c.payable; m.rec += c.received; m.bal += Math.max(0, c.balance); m.pur += c.sup; m.paid += c.supPaid; m.due += Math.max(0, c.supDue); m.cost += c.freightCost + c.extraCost + c.chargesCost; m.profit += c.profit;
   });
   exps.forEach((e) => { const ym = e.date.slice(0, 7), m = months[ym] || (months[ym] = { orders: 0, goods: 0, fr: 0, ch: 0, gst: 0, tot: 0, rec: 0, bal: 0, pur: 0, paid: 0, due: 0, cost: 0, profit: 0 }); m.exp = (m.exp || 0) + e.amount; });
+  if (which === "both" || which === "expenses") (window.ceEntriesIn ? window.ceEntriesIn(repRange()) : []).forEach((x) => { const ym = String(x.date).slice(0, 7), m = months[ym] || (months[ym] = { orders: 0, goods: 0, fr: 0, ch: 0, gst: 0, tot: 0, rec: 0, bal: 0, pur: 0, paid: 0, due: 0, cost: 0, profit: 0 }); m.loss = (m.loss || 0) + x.loss; });
   const sheets = [];
-  const mrows = Object.keys(months).sort().filter((k) => (which === "expenses" ? months[k].exp : (which === "both" ? true : months[k].orders > 0))).map((k) => { const m = months[k]; return [repMon(k), m.orders, r2(m.goods), r2(m.fr), r2(m.ch), r2(m.gst), r2(m.tot), r2(m.rec), r2(m.bal), r2(m.pur), r2(m.paid), r2(m.due), r2(m.cost), r2(m.profit), r2(m.exp || 0), r2(m.profit - (m.exp || 0))]; });
-  const sHead = ["Month", "Orders", "Goods before GST", "Freight before GST", "Additional charges before GST", "GST", "Total sales", "Received", "Balance with customers", "Purchases", "Paid to suppliers", "Due to suppliers", "Freight and extra costs paid by us", "Profit", "Expenses", "Net profit after expenses"];
-  const sKinds = ["text", "int", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money"], sW = [14, 11, 16, 16, 18, 14, 16, 14, 18, 16, 16, 16, 22, 16, 16, 22];
-  const keep = which === "sales" ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : (which === "purchase" ? [0, 1, 9, 10, 11, 12] : (which === "expenses" ? [0, 14] : sHead.map((x, i) => i)));
+  const mrows = Object.keys(months).sort().filter((k) => (which === "expenses" ? months[k].exp : (which === "both" ? true : months[k].orders > 0))).map((k) => { const m = months[k]; return [repMon(k), m.orders, r2(m.goods), r2(m.fr), r2(m.ch), r2(m.gst), r2(m.tot), r2(m.rec), r2(m.bal), r2(m.pur), r2(m.paid), r2(m.due), r2(m.cost), r2(m.profit), r2(m.exp || 0), r2(m.profit - (m.exp || 0) - (m.loss || 0)), r2(m.loss || 0)]; });
+  const sHead = ["Month", "Orders", "Goods before GST", "Freight before GST", "Additional charges before GST", "GST", "Total sales", "Received", "Balance with customers", "Purchases", "Paid to suppliers", "Due to suppliers", "Freight and extra costs paid by us", "Profit", "Expenses", "Net profit after expenses and losses", "Credit losses"];
+  const sKinds = ["text", "int", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money"], sW = [14, 11, 16, 16, 18, 14, 16, 14, 18, 16, 16, 16, 22, 16, 16, 26, 16];
+  const keep = which === "sales" ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : (which === "purchase" ? [0, 1, 9, 10, 11, 12] : (which === "expenses" ? [0, 14, 16] : sHead.map((x, i) => i)));
   sheets.push(repTable("Summary", keep.map((i) => sHead[i]), keep.map((i) => sKinds[i]), mrows.map((r) => keep.map((i) => r[i])), keep.map((i) => sW[i]), keep.filter((i) => i > 0).map((i) => keep.indexOf(i))));
   if (which === "sales" || which === "both") {
     sheets.push(repTable("Sales by order", ["Order date", "Order no", "Invoice no", "Invoice date", "Customer", "Firm", "City", "State", "Customer GSTIN", "Status", "Goods before GST", "Freight before GST", "Additional charges before GST", "GST type", "CGST", "SGST", "IGST", "Total GST", "Total payable", "Received", "Balance", "Payment status"], ["date", "text", "text", "date", "text", "text", "text", "text", "text", "text", "money", "money", "money", "text", "money", "money", "money", "money", "money", "money", "money", "text"], sales, [12, 14, 14, 12, 22, 20, 14, 16, 18, 12, 16, 16, 18, 12, 12, 12, 12, 12, 16, 14, 14, 14], [10, 11, 12, 14, 15, 16, 17, 18, 19, 20]));
@@ -2515,7 +2517,7 @@ function repTables(os, which, exps){
     sheets.push(repTable("Expenses by category", ["Category", "Entries", "Amount", "Share %"], ["text", "int", "money", "money"], Object.keys(byCat).sort((a, b) => byCat[b].amt - byCat[a].amt).map((k) => [k, byCat[k].n, r2(byCat[k].amt), totE ? r2(byCat[k].amt / totE * 100) : 0]), [30, 10, 16, 12], [1, 2, 3]));
     sheets.push(repTable("Expenses list", ["Date", "Category", "Paid to", "Paid by", "Amount", "Note", "Related lot", "Repeats monthly"], ["date", "text", "text", "text", "money", "text", "text", "text"], exps.slice().sort((a, b) => a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id))).map((e) => [e.date, e.cat, e.to || "", e.mode || "", r2(e.amount), e.note || "", e.lot || "", e.repeat ? "Yes" : ""]), [12, 26, 24, 14, 16, 36, 14, 14], [4]));
   }
-  const r = repRange(), notes = [["Report", repTitle(which) + " - AK Brands Marketing"], ["Period", r.label], ["Month is decided by", "Order date"], ["Generated on", fmtDate(todayISO())], ["Orders included", String(os.length)], ["Cancelled orders", "Left out"], ["Purchases", "Supplier rates are stored as one amount, so GST on purchases is not shown. The purchase sheets show purchase value, paid and balance."], ["Profit", "Goods before GST plus additional charges before GST, minus purchases, minus freight and extra costs paid by us."], ["Please note", "A report for your accountant. It is not a GST return. Ask your accountant to check the first one."]].concat(which === "both" || which === "expenses" ? [["Expenses", "Entered in the Expenses box and counted by the expense date. They are private business costs."], ["Net profit", "Profit minus expenses."]] : []);
+  const r = repRange(), notes = [["Report", repTitle(which) + " - AK Brands Marketing"], ["Period", r.label], ["Month is decided by", "Order date"], ["Generated on", fmtDate(todayISO())], ["Orders included", String(os.length)], ["Cancelled orders", "Left out"], ["Purchases", "Supplier rates are stored as one amount, so GST on purchases is not shown. The purchase sheets show purchase value, paid and balance."], ["Profit", "Goods before GST plus additional charges before GST, minus purchases, minus freight and extra costs paid by us."], ["Please note", "A report for your accountant. It is not a GST return. Ask your accountant to check the first one."]].concat(which === "both" || which === "expenses" ? [["Expenses", "Entered in the Expenses box and counted by the expense date. They are private business costs."], ["Net profit", "Profit minus expenses and credit losses."], ["Credit losses", "Credit given to customers (shortage, damage, returns) that was not recovered from the supplier or returned to your stock. Counted by the date of the credit entry."]] : []);
   sheets.push({ name: "Notes", head: ["Item", "Detail"], kinds: ["text", "text"], rows: notes, widths: [22, 110], total: null });
   return { sheets, sales, lots, pur, purLots, mrows, exps };
 }
@@ -2639,10 +2641,10 @@ function repScreenHtml(){
   const os = repOrdersIn(), T = repTables(os, "both"), r = repRange(), so = T.sheets.find((s) => s.name === "Sales by order"), po = T.sheets.find((s) => s.name === "Purchases by order");
   const g = (t, i) => (t && t.total ? Number(t.total[i]) || 0 : 0);
   const chip = (list, cur, key) => '<div class="dchips">' + list.map((p) => '<button type="button" data-rep="' + key + '" data-t="' + p[0] + '" class="' + (cur === p[0] ? "on" : "") + '">' + p[1] + '</button>').join("") + '</div>';
-  const taxable = g(so, 10) + g(so, 11) + g(so, 12), gst = g(so, 17), tot = g(so, 18), pur = g(po, 8), prof = os.reduce((a, o) => a + calc(o).profit, 0), expT = r2(expIn(r).reduce((a, e) => a + e.amount, 0)), netP = r2(prof - expT);
+  const taxable = g(so, 10) + g(so, 11) + g(so, 12), gst = g(so, 17), tot = g(so, 18), pur = g(po, 8), prof = os.reduce((a, o) => a + calc(o).profit, 0), expT = r2(expIn(r).reduce((a, e) => a + e.amount, 0)), lossR = window.ceLossIn ? window.ceLossIn(r) : 0, netP = r2(prof - expT - lossR);
   return '<h2 style="margin-top:0">Reports</h2><p class="hint">Sales, purchase and expense reports. Orders are counted by the <b>order date</b> and expenses by the expense date. Cancelled orders are left out.</p>' +
     '<label>Period</label>' + chip(REP_PERIODS, repSt.period, "period") + (repSt.period === "custom" ? '<div class="ocard" style="margin:.3rem 0"><label for="rep_from">From</label><input id="rep_from" type="date" value="' + esc(repSt.from) + '"><label for="rep_to">To</label><input id="rep_to" type="date" value="' + esc(repSt.to) + '"></div>' : "") +
-    '<div class="dk-grid"><div class="dk" style="--c:#2f6fdb"><small>Sales (total payable)</small><b>' + inr(tot) + '</b><span class="dsub"><span>' + os.length + (os.length === 1 ? " order" : " orders") + ' \u00B7 GST ' + inr(gst) + '</span></span></div><div class="dk" style="--c:#7a4fd1"><small>Purchases</small><b>' + inr(pur) + '</b><span class="dsub"><span>from suppliers</span></span></div><div class="dk" style="--c:#12803f"><small>Profit before expenses</small><b>' + inr(prof) + '</b><span class="dsub"><span>before expenses \u00B7 goods before GST ' + inr(taxable) + '</span></span></div><div class="dk" style="--c:#c9792b"><small>Expenses</small><b>' + inr(expT) + '</b><span class="dsub"><span>salaries, marketing and more</span></span></div><div class="dk" style="--c:' + (netP < 0 ? '#a82a1c' : '#12803f') + '"><small>Net profit</small><b>' + inr(netP) + '</b><span class="dsub"><span>after expenses</span></span></div></div>' +
+    '<div class="dk-grid"><div class="dk" style="--c:#2f6fdb"><small>Sales (total payable)</small><b>' + inr(tot) + '</b><span class="dsub"><span>' + os.length + (os.length === 1 ? " order" : " orders") + ' \u00B7 GST ' + inr(gst) + '</span></span></div><div class="dk" style="--c:#7a4fd1"><small>Purchases</small><b>' + inr(pur) + '</b><span class="dsub"><span>from suppliers</span></span></div><div class="dk" style="--c:#12803f"><small>Profit before expenses</small><b>' + inr(prof) + '</b><span class="dsub"><span>before expenses \u00B7 goods before GST ' + inr(taxable) + '</span></span></div><div class="dk" style="--c:#c9792b"><small>Expenses</small><b>' + inr(expT) + '</b><span class="dsub"><span>salaries, marketing and more</span></span></div><div class="dk" style="--c:#a82a1c"><small>Credit losses</small><b>' + inr(lossR) + '</b><span class="dsub"><span>not recovered from suppliers</span></span></div><div class="dk" style="--c:' + (netP < 0 ? '#a82a1c' : '#12803f') + '"><small>Net profit</small><b>' + inr(netP) + '</b><span class="dsub"><span>after expenses and losses</span></span></div></div>' +
     '<label>Which report</label>' + chip([["sales", "Sales"], ["purchase", "Purchase"], ["both", "Both"], ["expenses", "Expenses"]], repSt.which, "which") + '<p class="hint" style="margin:.1rem 0">Both means sales, purchase and expenses together, with net profit.</p>' + '<label>File type</label>' + chip([["xlsx", "Excel"], ["csv", "CSV"], ["pdf", "PDF"]], repSt.fmt, "fmt") +
     '<div class="bizbtn" style="margin-top:.7rem"><button type="button" class="small primary" data-rep="download" style="flex:1 1 40%">Download</button><button type="button" class="small" data-rep="share" style="flex:1 1 40%">Share</button></div><p class="hint" id="repMsg" style="font-weight:600;color:#0d6b33"></p>' +
     '<div class="ocard"><b>What is inside</b><p class="hint" style="margin:.2rem 0">Every file has a <b>Summary</b> by month and a <b>Notes</b> sheet. <b>Both</b> and <b>Expenses</b> also have an expenses sheet by category and a list of every expense. Sales have one sheet by order and one by lot. Purchases have one sheet by order and one by lot, with totals. Excel keeps them as sheets. CSV gives one file for each sheet, packed in a zip. PDF puts them one after another.</p><p class="hint" style="margin:.2rem 0">Purchases show value, paid and balance. GST on purchases is not shown, because supplier rates are saved as one amount.</p></div>';
@@ -2670,7 +2672,7 @@ async function bakFetchRaw(){
   return { orders: await take("orders"), customers: await take("customers"), settings: await take("settings") };
 }
 function bakTables(raw){
-  const os = Object.keys(raw.orders).map((id) => { const x = fromDoc(id, raw.orders[id]); x.otherCharges = Array.isArray(raw.orders[id].otherCharges) ? raw.orders[id].otherCharges : []; return x; }).sort((a, b) => String(a.orderDate).localeCompare(String(b.orderDate)) || String(a.orderNo).localeCompare(String(b.orderNo)));
+  const os = Object.keys(raw.orders).map((id) => { const x = fromDoc(id, raw.orders[id]); x.otherCharges = Array.isArray(raw.orders[id].otherCharges) ? raw.orders[id].otherCharges : []; x.credits = Array.isArray(raw.orders[id].credits) ? raw.orders[id].credits : []; return x; }).sort((a, b) => String(a.orderDate).localeCompare(String(b.orderDate)) || String(a.orderNo).localeCompare(String(b.orderNo)));
   const T = []; const mk = (name, head, kinds, rows, widths, totalCols) => repTable(name, head, kinds, rows, widths, totalCols || []);
   const oRows = [], lRows = [], pRows = [], sRows = [], cRows = [], byCust = new Map();
   os.forEach((o) => {
@@ -2732,7 +2734,7 @@ function renderTiles(){
   const t = (kind, a, b, cls) => '<button type="button" class="tile ' + (cls || "") + '" data-tile="' + kind + '"><small>' + a + '</small><b>' + b + '</b><span class="go">Tap to see details</span></button>';
   const infos = live.map((o) => pendingInfo(o)), need = infos.filter((p) => p.pending > 0), onTime = infos.filter((p) => p.waiting).length, proofs = need.reduce((a, p) => a + p.proofs, 0);
   const tp = '<button type="button" class="tile wide ' + (need.length ? "alert" : "good") + '" data-tile="pending"><small>Action pending</small><b>' + (need.length ? need.length + (need.length === 1 ? " order needs action" : " orders need action") : "Nothing needs action") + '</b><span class="go">' + (need.length ? proofs + (proofs === 1 ? " proof" : " proofs") + " missing" + (onTime ? ", " + onTime + " in transit on schedule" : "") + ". Tap to see" : (onTime ? onTime + " in transit, on schedule. Tap to see" : "Tap to see details")) + '</span></button>';
-  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + (window.bpTileHtml ? window.bpTileHtml() : "") + (window.lrTileHtml ? window.lrTileHtml() : "") + (window.lmTileHtml ? window.lmTileHtml() : "") + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
+  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + (window.ceTileHtml ? window.ceTileHtml() : "") + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + (window.bpTileHtml ? window.bpTileHtml() : "") + (window.lrTileHtml ? window.lrTileHtml() : "") + (window.lmTileHtml ? window.lmTileHtml() : "") + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
 }
 /* tap a tile: groups, then orders, then the order itself */
 let lastDetail = "";
@@ -2778,6 +2780,9 @@ function showDetail(kind){
   else if (kind === "reports") $("detailBody").innerHTML = repScreenHtml();
   else if (kind === "expenses") $("detailBody").innerHTML = expScreenHtml();
   else if (kind === "backup") $("detailBody").innerHTML = bakScreenHtml();
+  else if (kind === "credits") { window.ceOpen(); }
+  else if (kind === "losses") { window.ceLossOpen(); }
+  else if (kind === "suppliers") { window.spOpen(); }
   else if (kind === "bpost") { window.bpOpen(); }
   else if (kind === "lrmsg") { window.lrOpen(); }
   else if (kind === "lrmany") { window.lmOpen(); }
@@ -3235,7 +3240,7 @@ function sectionSummaries(){
     "3": c.received > 0 ? inr(c.received) + " received \u00B7 " + c.payStatus : "No payment yet",
     "4": j([d.transporter, d.lr ? "LR " + d.lr : "", d.agentName ? "Agent " + d.agentName : "", d.dispatchDate ? "Dispatched " + fmtDate(d.dispatchDate) : "", d.expectedDate ? "Expected " + fmtDate(d.expectedDate) : ""]) || "Not dispatched yet",
     "5": j([s.name, c.sup ? "Due " + inr(Math.max(0, c.supDue)) : ""]) || "Not filled in yet",
-    "6": j(["Total " + inr(c.payable), "Balance " + inr(Math.max(0, c.balance))]),
+    "6": j(["Total " + inr(c.payable), c.credit ? "Credit -" + inr(c.credit) : "", "Balance " + inr(Math.max(0, c.balance))]),
     "7": state.viewToken ? "The customer's link is active" : "Not sent yet",
     "7a": cuTok ? "The account link is active" : "Not sent yet",
     "7b": (state.payRequest && state.payRequest.active) ? "Payment details are showing: " + inr(num(state.payRequest.amount)) : "Not requested",
@@ -4745,6 +4750,284 @@ async function save(side){
   }
 }
 })();
+
+/* ===== Credit entries, Losses and Suppliers ===== */
+(function(){
+const WHY = [["short", "Shortage received", "Customer got fewer pieces"], ["dmg", "Damaged stock", "Part or all damaged"], ["ret", "Full return", "Whole order sent back"], ["oth", "Other", "Rate or discount issue"]];
+const WHYL = {}; WHY.forEach((w) => { WHYL[w[0]] = w[1]; });
+const HOW = [["refund", "Return money now", "We pay back to the customer"], ["adj", "Adjust on other orders", "Reduce the customer's other open orders"], ["adv", "Keep as advance", "Use it on a later order"]];
+const CST = ["Not claimed", "Waiting", "Money received", "Adjusted in next payment", "Rejected"];
+const live = (e) => e && !e.cancelled;
+const recOf = (e) => { const s = e.sup || {}; return (s.status === "Money received" || s.status === "Adjusted in next payment") ? num(s.claim) : 0; };
+const lossOf = (e) => live(e) ? Math.max(0, r2(num(e.credit) - recOf(e) - num(e.stock))) : 0;
+const entries = () => { const L = []; orders.forEach((o) => (o.credits || []).forEach((e) => { if (e) L.push({ o, e }); })); return L; };
+const inR = (d, r) => String(d || "") >= r.from && String(d || "") <= r.to;
+window.ceLossIn = (r) => r2(entries().filter((x) => inR(x.e.date, r)).reduce((a, x) => a + lossOf(x.e), 0));
+window.ceEntriesIn = (r) => entries().filter((x) => inR(x.e.date, r)).map((x) => ({ date: x.e.date, loss: lossOf(x.e) }));
+const fd = (s) => { try { return fmtDate(s); } catch (e) { return s || "-"; } };
+const nameOf = (o) => String((o.customer || {}).name || (o.customer || {}).firm || "").trim() || prettyPhone((o.customer || {}).phone) || "No name";
+const lotsOf = (o) => Array.from(new Set((o.items || []).map((i) => String(i.lotNo || "").trim()).filter(Boolean)));
+const nextNo = () => { let m = 0; entries().forEach((x) => { const n = Number(String(x.e.no || "").replace(/\D/g, "")); if (n > m) m = n; }); return "CE-" + String(m + 1).padStart(4, "0"); };
+const newest = (a, b) => String(b.orderDate || "").localeCompare(String(a.orderDate || "")) || String(b.orderNo).localeCompare(String(a.orderNo));
+async function pub(o){
+  try { if (o.viewToken) await setDoc(doc(db, "orderViews", o.viewToken), Object.assign(viewOf(o), { pay: payDataFor(o, false), updatedAt: serverTimestamp() })); } catch (e) { console.error(e); }
+  try { await refreshCustomerView(normPhone((o.customer || {}).phone)); } catch (e) { console.error(e); }
+}
+async function putCredits(o, list){ await setDoc(doc(db, "orders", o.orderNo), { credits: list, updatedAt: serverTimestamp() }, { merge: true }); o.credits = list; }
+function openOthers(o){ return orders.filter((x) => x.orderNo !== o.orderNo && groupKeyOf(x) === groupKeyOf(o) && x.status !== "Cancelled" && calc(x).balance > 0.5).sort((a, b) => String(a.orderDate).localeCompare(String(b.orderDate)) || String(a.orderNo).localeCompare(String(b.orderNo))); }
+function allocate(o, amount){ let left = r2(amount); const rows = []; openOthers(o).forEach((x) => { if (left <= 0.5) return; const a = Math.min(left, r2(calc(x).balance)); if (a > 0) { rows.push({ o: x, amt: r2(a) }); left = r2(left - a); } }); return { rows, left: Math.max(0, left) }; }
+
+/* ---------- credit entry screen ---------- */
+const blank = () => ({ view: "list", q: "", ord: "", oq: "", why: "short", li: 0, qty: "", amt: "", how: "refund", mode: "UPI", date: todayISO(), note: "", stock: false, sup: true, claim: "", claimTouched: false, err: "", busy: false, done: null, cancel: "" });
+let C = blank();
+const ordOf = () => orders.find((o) => o.orderNo === C.ord);
+function comp(){
+  const o = ordOf(); if (!o) return null;
+  const c = calc(o), items = o.items || [], goods = r2(c.lines.reduce((a, l) => a + l.total, 0)), room = Math.max(0, r2(goods - c.credit));
+  let credit = 0, cost = 0; const li = Math.min(C.li, Math.max(0, items.length - 1)), it = items[li] || {}, q = num(it.qty), ln = c.lines[li] || { total: 0 };
+  if (C.why === "short") { const n = num(C.qty); credit = q > 0 ? r2(Math.min(n, q) * ln.total / q) : 0; cost = r2(Math.min(n, q) * num(it.supRate)); }
+  else if (C.why === "ret") { credit = room; cost = r2(c.sup * (goods > 0 ? room / goods : 0)); }
+  else { credit = r2(Math.max(0, num(C.amt))); cost = r2(c.sup * (goods > 0 ? credit / goods : 0)); }
+  const newPayable = r2(c.payable - c.credit - credit), over = Math.max(0, r2(c.received - newPayable));
+  const claim = C.claimTouched ? num(C.claim) : Math.round(cost);
+  const stockVal = (C.why === "ret" && C.stock) ? Math.round(cost) : 0;
+  let err = "";
+  if (!(credit > 0)) err = C.why === "short" ? "Type how many pieces were short." : "Type the credit amount.";
+  else if (credit > room + 0.5) err = "The credit is more than the goods value still left on this order (" + inr(room) + ").";
+  else if (C.why === "short" && num(C.qty) > q) err = "Short quantity is more than the " + q + " on the order.";
+  else if (!C.date) err = "Pick the date.";
+  else if (C.sup && claim < 0) err = "The supplier claim cannot be below zero.";
+  return { o, c, items, li, it, q, goods, room, credit, cost, over, newPayable, claim, stockVal, err, sup: !!String((o.supplier || {}).name || "").trim() };
+}
+function findHtml(){
+  const toks = C.oq.toLowerCase().split(/\s+/).filter(Boolean);
+  const L = orders.filter((o) => o.status !== "Cancelled").filter((o) => { const hay = [o.orderNo, "order " + o.orderNo, nameOf(o), (o.customer || {}).firm, (o.customer || {}).phone, o.invoiceNo, lotsOf(o).join(" ")].join(" ").toLowerCase(); return toks.every((t) => hay.indexOf(t) >= 0); }).sort(newest);
+  return '<label for="ceOq">Find the order</label><input id="ceOq" type="search" autocomplete="off" placeholder="Order number, lot number or customer name" value="' + esc(C.oq) + '"><div class="hint">' + (toks.length ? L.length + (L.length === 1 ? " order found" : " orders found") : "Latest orders. Type to search all " + orders.length + ".") + '</div>' +
+    (L.length ? L.slice(0, 25).map((o) => { const c = calc(o); return '<button type="button" class="drow" data-ce="pick" data-t="' + esc(o.orderNo) + '"><span class="r1"><span>Order ' + esc(o.orderNo) + ' &middot; ' + esc(nameOf(o)) + '</span><span>' + inr(c.payable - c.credit) + '</span></span><span class="r2">' + esc(lotsOf(o).length ? "Lot " + lotsOf(o).join(", ") + " \u00B7 " : "") + esc(fd(o.orderDate)) + ' &middot; paid ' + inr(c.received) + '</span></button>'; }).join("") + (L.length > 25 ? '<p class="hint">Showing the first 25. Type more to narrow down.</p>' : "") : '<p class="hint">No order found. Try the order number, a lot number or part of the name.</p>');
+}
+function formHtml(){
+  const k = comp(), o = k.o, c = k.c, sp = o.supplier || {}, btn = (list, cur, key) => '<div class="dchips">' + list.map((x) => '<button type="button" data-ce="' + key + '" data-t="' + x[0] + '" class="' + (cur === x[0] ? "on" : "") + '">' + x[1] + '</button>').join("") + '</div>';
+  let h = '<button type="button" class="small" data-ce="change" style="margin-top:0">&lsaquo; Choose another order</button><h2 style="margin:.5rem 0 .2rem">Credit entry</h2><div class="ocard" style="cursor:default"><b>Order ' + esc(o.orderNo) + ' &middot; ' + esc(nameOf(o)) + '</b><div class="hint">' + esc(fd(o.orderDate)) + (lotsOf(o).length ? " &middot; Lot " + esc(lotsOf(o).join(", ")) : "") + '</div>' +
+    k.items.map((i, x) => '<div class="exr1" style="margin-top:.3rem"><span>' + esc(i.name || "Product") + ' &middot; ' + num(i.qty) + ' ' + esc(i.unit || "Pcs") + '</span><span>' + inr(c.lines[x] ? c.lines[x].total : 0) + '</span></div>').join("") +
+    '<div class="exr1" style="margin-top:.4rem"><span><b>Order total / paid</b></span><span><b>' + inr(c.payable - c.credit) + '</b> / ' + inr(c.received) + '</span></div>' + (c.credit ? '<div class="hint">Earlier credits on this order: ' + inr(c.credit) + '</div>' : '') + '</div>';
+  h += '<label>What happened?</label><div class="dchips">' + WHY.map((w) => '<button type="button" data-ce="why" data-t="' + w[0] + '" class="' + (C.why === w[0] ? "on" : "") + '">' + w[1] + '</button>').join("") + '</div>';
+  if (C.why === "short") h += (k.items.length > 1 ? '<label for="ceLi">Which item?</label><select id="ceLi">' + k.items.map((i, x) => '<option value="' + x + '"' + (x === k.li ? " selected" : "") + '>' + esc(i.name || "Product") + ' (' + num(i.qty) + ')</option>').join("") + '</select>' : "") + '<label for="ceQty">Short quantity (' + esc(k.it.unit || "Pcs") + ')</label><input id="ceQty" type="text" inputmode="decimal" value="' + esc(C.qty) + '"><div class="hint">Credit is worked out at the rate on the order, including GST.</div>';
+  else if (C.why === "ret") h += '<div class="hint" style="margin:.5rem 0">The whole goods value comes back as credit: <b>' + inr(k.credit) + '</b>.</div><label class="chk"><input type="checkbox" id="ceStock"' + (C.stock ? " checked" : "") + '> The goods come back to me (counted at your cost, ' + inr(Math.round(k.cost)) + ')</label>';
+  else h += '<label for="ceAmt">Credit amount (&#8377;)</label><input id="ceAmt" type="text" inputmode="decimal" value="' + esc(C.amt) + '"><div class="hint">' + (C.why === "dmg" ? "All stock damaged? Type the full goods value (" + inr(k.goods) + ")." : "Type the amount you are giving back.") + '</div>';
+  h += '<label for="ceDate">Date</label><input id="ceDate" type="date" value="' + esc(C.date) + '"><label for="ceNote">Note <span class="hint">(optional)</span></label><input id="ceNote" type="text" maxlength="120" value="' + esc(C.note) + '">';
+  /* money */
+  let out = 0, al = null;
+  if (k.credit > 0 && k.over > 0) {
+    h += '<h3 style="margin:1rem 0 .2rem">What do we do with the money?</h3><div class="hint">The customer has already paid ' + inr(k.over) + ' more than the new total.</div><div class="dchips">' + HOW.map((w) => '<button type="button" data-ce="how" data-t="' + w[0] + '" class="' + (C.how === w[0] ? "on" : "") + '">' + w[1] + '</button>').join("") + '</div>';
+    out = k.over;
+    if (C.how === "refund") h += '<label for="ceMode">Money returned by</label><select id="ceMode">' + PAY_MODES.map((m) => '<option' + (m === C.mode ? " selected" : "") + '>' + m + '</option>').join("") + '</select><div class="hint">' + inr(out) + ' goes back to the customer. Attach your payment screenshot on the order page if you want it kept.</div>';
+    if (C.how === "adj") { al = allocate(o, out); h += '<div class="hint" style="margin:.4rem 0">' + (al.rows.length ? "Applied to the customer's other open orders, oldest first:" : "The customer has no other open order with a balance.") + '</div>' + al.rows.map((r) => '<div class="exr1"><span>Order ' + esc(r.o.orderNo) + '</span><span><b>' + inr(r.amt) + '</b></span></div>').join("") + (al.left > 0.5 ? '<div class="hint">' + inr(al.left) + ' stays as advance for this customer.</div>' : ""); }
+    if (C.how === "adv") h += '<div class="hint">' + inr(out) + ' is kept as advance for this customer. Use it later from the credit list.</div>';
+  } else if (k.credit > 0) h += '<div class="note-ok hint" style="margin:.8rem 0"><b>The customer has not paid this much yet</b>, so the credit simply lowers what they still owe.</div>';
+  /* supplier */
+  h += '<h3 style="margin:1rem 0 .2rem">Supplier claim</h3>';
+  h += k.sup ? ('<label class="chk"><input type="checkbox" id="ceSup"' + (C.sup ? " checked" : "") + '> The supplier is at fault. I will claim from ' + esc(sp.name) + '</label>' + (C.sup ? '<label for="ceClaim">Claim amount (your cost, &#8377;)</label><input id="ceClaim" type="text" inputmode="decimal" value="' + esc(C.claimTouched ? C.claim : String(k.claim)) + '"><div class="hint">This line always goes into the supplier\'s account, even if you decide not to claim. The customer never sees it.</div>' : '<div class="hint">A line "Not claimed" is still saved in the supplier\'s account, so the record is never missing.</div>')) : '<div class="hint">This order has no supplier name, so no supplier line is made.</div>';
+  const claimAmt = (k.sup && C.sup) ? k.claim : 0;
+  h += '<div class="ocard" style="cursor:default;margin-top:.8rem"><b>Result</b><div class="exr1" style="margin-top:.3rem"><span>Customer credit</span><span><b>' + inr(k.credit) + '</b></span></div><div class="exr1"><span>Order total becomes</span><span>' + inr(c.payable - c.credit - k.credit) + '</span></div>' + (out > 0 ? '<div class="exr1"><span>Money going back or held</span><span>' + inr(out) + '</span></div>' : '') + '<div class="exr1"><span>Customer still owes after this</span><span>' + inr(Math.max(0, k.newPayable - (c.received - out))) + '</span></div>' + (claimAmt ? '<div class="exr1"><span>Supplier owes us (waiting)</span><span>' + inr(claimAmt) + '</span></div>' : '') + (k.stockVal ? '<div class="exr1"><span>Goods back in your stock</span><span>' + inr(k.stockVal) + '</span></div>' : '') +
+    '<div class="exr1" style="margin-top:.4rem;color:#a82a1c"><span><b>Loss to Profit and Loss now</b></span><span><b>' + inr(Math.max(0, k.credit - k.stockVal)) + '</b></span></div><div class="hint">' + (claimAmt ? "If the supplier pays " + inr(claimAmt) + ", the loss becomes " + inr(Math.max(0, k.credit - claimAmt - k.stockVal)) + "." : "Loss = credit given, less any supplier claim received, less goods back in your stock.") + '</div></div>';
+  h += '<p class="hint" id="ceErr" style="font-weight:600;color:#a82a1c">' + esc(C.err) + '</p><button type="button" class="small primary" data-ce="save" style="width:100%"' + (C.busy ? " disabled" : "") + '>' + (C.busy ? "Saving..." : "Save credit entry") + '</button>';
+  return h;
+}
+function listHtml(){
+  const toks = C.q.toLowerCase().split(/\s+/).filter(Boolean), all = entries().sort((a, b) => String(b.e.date).localeCompare(String(a.e.date)) || String(b.e.no).localeCompare(String(a.e.no)));
+  const f = all.filter((x) => { const hay = [x.e.no, x.o.orderNo, nameOf(x.o), lotsOf(x.o).join(" "), WHYL[x.e.why] || "", (x.e.sup || {}).name].join(" ").toLowerCase(); return toks.every((t) => hay.indexOf(t) >= 0); });
+  const adv = all.filter((x) => live(x.e) && num(x.e.held) > 0.5);
+  return '<h2 style="margin-top:0">Credit entries</h2><p class="hint">Shortage, damaged stock or a return on an old order. The order itself is never edited. A dated credit entry is added under it, in the supplier\'s account, and any loss goes to Profit and Loss.</p><button type="button" class="small primary" data-ce="new" style="width:100%;margin-top:.2rem">New credit entry</button>' +
+    (adv.length ? '<div class="ocard" style="cursor:default"><b>Advance held for customers</b>' + adv.map((x) => '<div class="exr1" style="margin-top:.3rem"><span>' + esc(nameOf(x.o)) + ' &middot; ' + esc(x.e.no) + '</span><span><b>' + inr(x.e.held) + '</b> <button type="button" class="small" style="margin:0 0 0 .4rem;padding:.3rem .6rem" data-ce="useadv" data-t="' + esc(x.o.orderNo + "|" + x.e.id) + '">Use now</button></span></div>').join("") + '</div>' : '') +
+    '<input id="ceQ" type="search" autocomplete="off" placeholder="Search entry, order, lot or customer" value="' + esc(C.q) + '" style="margin:.6rem 0 .3rem">' + (C.err ? '<p class="hint" style="font-weight:600;color:#0d6b33">' + esc(C.err) + '</p>' : "") +
+    (f.length ? f.map((x) => entryHtml(x.o, x.e)).join("") : '<p class="hint">' + (all.length ? "Nothing matches that search." : "No credit entries yet.") + '</p>');
+}
+function entryHtml(o, e){
+  const s = e.sup || {}, l = lossOf(e);
+  return '<div class="ocard" style="cursor:default' + (e.cancelled ? ";opacity:.55" : "") + '"><div class="exr1"><b>' + esc(e.no) + ' &middot; Order ' + esc(o.orderNo) + '</b><b>' + inr(e.credit) + '</b></div><div class="hint" style="margin:.1rem 0">' + esc(nameOf(o)) + ' &middot; ' + esc(fd(e.date)) + ' &middot; ' + esc(WHYL[e.why] || "Credit") + (e.qty ? " " + esc(e.qty) : "") + '</div>' +
+    (e.cancelled ? '<span class="pill">Cancelled' + (e.cancelReason ? ": " + esc(e.cancelReason) : "") + '</span>' : (num(e.refunded) ? '<span class="pill">Returned ' + inr(e.refunded) + '</span>' : "") + (num(e.held) ? '<span class="pill warn">Advance held ' + inr(e.held) + '</span>' : "") + ((e.applied || []).length ? '<span class="pill">Moved ' + inr((e.applied || []).reduce((a, y) => a + num(y.amount), 0)) + '</span>' : "") + (s.name ? '<span class="pill ' + (s.status === "Waiting" ? "warn" : (s.status === "Rejected" ? "bad" : "ok")) + '">' + esc(s.status) + (num(s.claim) ? " " + inr(s.claim) : "") + '</span>' : "") + '<span class="pill bad">Loss ' + inr(l) + '</span>') +
+    (e.note ? '<div class="hint">' + esc(e.note) + '</div>' : "") +
+    (!e.cancelled ? (C.cancel === e.id ? '<div class="hint" style="margin-top:.4rem;font-weight:600">Cancel this credit? The order goes back as it was. The entry stays in the list, marked cancelled.</div><div class="bizbtn"><button type="button" class="small" data-ce="cancel2" data-t="' + esc(o.orderNo + "|" + e.id) + '">Yes, cancel it</button><button type="button" class="small" data-ce="cancel0">No</button></div>' : '<div class="bizbtn"><button type="button" class="small" data-ce="cancel1" data-t="' + esc(e.id) + '">Cancel entry</button></div>') : "") + '</div>';
+}
+function draw(){
+  const body = $("detailBody"); if (!body) return;
+  body.innerHTML = '<div id="ceRoot">' + (C.view === "list" ? listHtml() : (C.view === "find" ? '<button type="button" class="small" data-ce="list" style="margin-top:0">&lsaquo; Credit entries</button><h2 style="margin:.5rem 0 0">New credit entry</h2>' + findHtml() : (C.view === "form" ? formHtml() : doneHtml()))) + '</div>';
+}
+function doneHtml(){
+  const r = C.done || {}; return '<h2 style="margin-top:0">Saved</h2><div class="ocard" style="cursor:default;background:rgba(2,195,163,.12)"><b>' + esc(r.no) + '</b> saved on order ' + esc(r.order) + ' for <b>' + inr(r.credit) + '</b>.<div class="hint">' + (r.lines || []).map(esc).join("<br>") + '</div></div><button type="button" class="small primary" data-ce="new" style="width:100%">Add another credit entry</button><button type="button" class="small" data-ce="list" style="width:100%">Back to credit entries</button>';
+}
+function ceOpen(){ C = blank(); $("detailBody").innerHTML = ""; draw(); }
+async function save(){
+  if (C.busy) return; const k = comp(); if (!k) return; C.err = k.err; if (k.err) { draw(); const el = $("ceErr"); if (el) el.scrollIntoView({ block: "center" }); return; }
+  C.busy = true; C.err = ""; draw();
+  const o = k.o, c = k.c, no = nextNo(), eid = "ce" + Date.now().toString(36);
+  let how = "bal", out = 0, al = null; if (k.over > 0) { how = C.how; out = k.over; }
+  const e = { id: eid, no, date: C.date, why: C.why, whyLabel: WHYL[C.why], credit: r2(k.credit), how, refunded: 0, held: 0, applied: [], stock: k.stockVal, note: C.note.trim(), createdAt: new Date().toISOString() };
+  if (C.why === "short") { e.qty = String(num(C.qty)) + " " + (k.it.unit || "Pcs") + " of " + String(k.it.name || "item"); }
+  if (how === "refund") { e.refunded = out; e.mode = C.mode; }
+  else if (how === "adv") { e.held = out; }
+  else if (how === "adj") { al = allocate(o, out); e.held = r2(al.left); e.applied = al.rows.map((r) => ({ to: r.o.orderNo, amount: r.amt, date: C.date, ref: no })); }
+  if (k.sup) { const claim = C.sup ? Math.max(0, num(k.claim)) : 0; e.sup = { name: String((o.supplier || {}).name).trim(), lot: lotsOf(o).join(", "), claim, status: C.sup && claim > 0 ? "Waiting" : "Not claimed", date: C.date }; }
+  const done = []; 
+  try {
+    if (al) { for (const r of al.rows) { const pays = (r.o.payments || []).concat([{ date: C.date, kind: "Part payment", mode: "Other", amount: String(r.amt), ref: no + " moved from order " + o.orderNo }]); await setDoc(doc(db, "orders", r.o.orderNo), { payments: pays, updatedAt: serverTimestamp() }, { merge: true }); done.push({ o: r.o, prev: r.o.payments || [] }); r.o.payments = pays; } }
+    await putCredits(o, (o.credits || []).concat([e]));
+  } catch (err) {
+    console.error(err);
+    for (const d of done) { try { await setDoc(doc(db, "orders", d.o.orderNo), { payments: d.prev, updatedAt: serverTimestamp() }, { merge: true }); d.o.payments = d.prev; } catch (x) { console.error(x); } }
+    C.busy = false; C.err = "Nothing was saved. " + (err instanceof UserError ? err.message : saveWhy(err)); draw(); return;
+  }
+  await pub(o); for (const d of done) await pub(d.o);
+  const lines = []; if (how === "refund") lines.push(inr(out) + " goes back to the customer (" + C.mode + ").");
+  if (how === "adv") lines.push(inr(out) + " is kept as advance for the customer.");
+  if (how === "adj") { al.rows.forEach((r) => lines.push(inr(r.amt) + " applied to order " + r.o.orderNo + ".")); if (al.left > 0.5) lines.push(inr(al.left) + " kept as advance."); }
+  if (e.sup) lines.push("Supplier account of " + e.sup.name + ": " + e.sup.status + (e.sup.claim ? " " + inr(e.sup.claim) : "") + ".");
+  lines.push("Loss to Profit and Loss now: " + inr(lossOf(e)) + ".");
+  C.busy = false; C.done = { no, order: o.orderNo, credit: e.credit, lines }; C.view = "done"; try { renderTiles(); } catch (x) {} draw(); window.scrollTo(0, 0);
+}
+async function cancelEntry(orderNo, id){
+  const o = orders.find((x) => x.orderNo === orderNo); if (!o) return; const e = (o.credits || []).find((x) => x.id === id); if (!e) return;
+  const prevTargets = [];
+  try {
+    for (const a of (e.applied || [])) { const t = orders.find((x) => x.orderNo === a.to); if (!t) continue; const pays = (t.payments || []).filter((p) => String(p.ref || "").indexOf(e.no + " moved from") !== 0); prevTargets.push({ t, prev: t.payments || [] }); await setDoc(doc(db, "orders", t.orderNo), { payments: pays, updatedAt: serverTimestamp() }, { merge: true }); t.payments = pays; }
+    await putCredits(o, (o.credits || []).map((x) => x.id === id ? Object.assign({}, x, { cancelled: true, cancelDate: todayISO() }) : x));
+  } catch (err) { console.error(err); for (const d of prevTargets) { try { await setDoc(doc(db, "orders", d.t.orderNo), { payments: d.prev, updatedAt: serverTimestamp() }, { merge: true }); d.t.payments = d.prev; } catch (x) {} } C.err = "That did not work. " + (err instanceof UserError ? err.message : saveWhy(err)); C.cancel = ""; draw(); return; }
+  await pub(o); for (const d of prevTargets) await pub(d.t); C.cancel = ""; C.err = e.no + " is cancelled."; try { renderTiles(); } catch (x) {} draw();
+}
+async function useAdvance(orderNo, id){
+  const o = orders.find((x) => x.orderNo === orderNo); if (!o) return; const e = (o.credits || []).find((x) => x.id === id); if (!e || !(num(e.held) > 0.5)) return;
+  const al = allocate(o, num(e.held)); if (!al.rows.length) { C.err = "This customer has no open order with a balance to use the advance on."; draw(); return; }
+  const done = [];
+  try {
+    for (const r of al.rows) { const pays = (r.o.payments || []).concat([{ date: todayISO(), kind: "Part payment", mode: "Other", amount: String(r.amt), ref: e.no + " moved from order " + o.orderNo }]); await setDoc(doc(db, "orders", r.o.orderNo), { payments: pays, updatedAt: serverTimestamp() }, { merge: true }); done.push({ o: r.o, prev: r.o.payments || [] }); r.o.payments = pays; }
+    const used = al.rows.reduce((a, r) => a + r.amt, 0);
+    await putCredits(o, (o.credits || []).map((x) => x.id === id ? Object.assign({}, x, { held: r2(num(x.held) - used), applied: (x.applied || []).concat(al.rows.map((r) => ({ to: r.o.orderNo, amount: r.amt, date: todayISO(), ref: e.no }))) }) : x));
+  } catch (err) { console.error(err); for (const d of done) { try { await setDoc(doc(db, "orders", d.o.orderNo), { payments: d.prev, updatedAt: serverTimestamp() }, { merge: true }); d.o.payments = d.prev; } catch (x) {} } C.err = "That did not work. " + (err instanceof UserError ? err.message : saveWhy(err)); draw(); return; }
+  await pub(o); for (const d of done) await pub(d.o); C.err = "Advance applied to " + al.rows.map((r) => "order " + r.o.orderNo + " (" + inr(r.amt) + ")").join(", ") + "."; try { renderTiles(); } catch (x) {} draw();
+}
+
+/* ---------- Losses screen ---------- */
+let L = { period: "month", from: "", to: "" };
+const lossRange = () => repRangeFor(L.period, L.from, L.to);
+function lossHtml(){
+  const r = lossRange(), list = entries().filter((x) => inR(x.e.date, r) && live(x.e)).sort((a, b) => String(b.e.date).localeCompare(String(a.e.date))), tot = r2(list.reduce((a, x) => a + lossOf(x.e), 0)), cr = r2(list.reduce((a, x) => a + num(x.e.credit), 0)), rec = r2(list.reduce((a, x) => a + recOf(x.e), 0)), wait = r2(list.reduce((a, x) => a + ((x.e.sup || {}).status === "Waiting" ? num((x.e.sup || {}).claim) : 0), 0));
+  return '<h2 style="margin-top:0">Losses</h2><p class="hint">Credit given to customers that is not recovered. These losses are taken off your profit, below Expenses.</p><div class="dchips">' + REP_PERIODS.map((p) => '<button type="button" data-cel="period" data-t="' + p[0] + '" class="' + (L.period === p[0] ? "on" : "") + '">' + p[1] + '</button>').join("") + '</div>' +
+    (L.period === "custom" ? '<div class="ocard" style="cursor:default;margin:.3rem 0"><label for="cl_from">From</label><input id="cl_from" type="date" value="' + esc(L.from) + '"><label for="cl_to">To</label><input id="cl_to" type="date" value="' + esc(L.to) + '"></div>' : "") +
+    '<div class="dk-grid"><div class="dk" style="--c:#a82a1c"><small>Total loss</small><b>' + inr(tot) + '</b><span class="dsub"><span>' + list.length + (list.length === 1 ? " entry" : " entries") + '</span></span></div><div class="dk" style="--c:#c9792b"><small>Credit given</small><b>' + inr(cr) + '</b><span class="dsub"><span>to customers</span></span></div><div class="dk" style="--c:#12803f"><small>Recovered</small><b>' + inr(rec) + '</b><span class="dsub"><span>from suppliers</span></span></div><div class="dk" style="--c:#7a4fd1"><small>Claims waiting</small><b>' + inr(wait) + '</b><span class="dsub"><span>loss shrinks when paid</span></span></div></div>' +
+    (list.length ? list.map((x) => { const e = x.e, s = e.sup || {}; return '<div class="ocard" style="cursor:default"><div class="exr1"><b>' + esc(e.no) + ' &middot; Order ' + esc(x.o.orderNo) + '</b><b style="color:#a82a1c">' + inr(lossOf(e)) + '</b></div><div class="hint" style="margin:.1rem 0">' + esc(nameOf(x.o)) + ' &middot; ' + esc(fd(e.date)) + ' &middot; ' + esc(WHYL[e.why] || "Credit") + '</div><div class="exr1"><span class="hint">Credit given</span><span>' + inr(e.credit) + '</span></div>' + (s.name ? '<div class="exr1"><span class="hint">Supplier ' + esc(s.status) + '</span><span>' + (recOf(e) ? "-" + inr(recOf(e)) : (s.status === "Waiting" ? '<span class="pill warn">' + inr(s.claim) + ' waiting</span>' : "-")) + '</span></div>' : "") + (num(e.stock) ? '<div class="exr1"><span class="hint">Goods back in stock</span><span>-' + inr(e.stock) + '</span></div>' : "") + '</div>'; }).join("") : '<p class="hint">No credit losses in this period.</p>') +
+    '<button type="button" class="small" data-ce-go="credits" style="width:100%">Open credit entries</button>';
+}
+function lossOpen(){ $("detailBody").innerHTML = lossHtml(); }
+window.ceLossCardHtml = (r) => { const t = window.ceLossIn(r); return t; };
+window.ceTileHtml = () => {
+  const r = repRangeFor("month"), l = entries().filter((x) => inR(x.e.date, r) && live(x.e)), t = r2(l.reduce((a, x) => a + lossOf(x.e), 0)), wait = r2(entries().filter((x) => live(x.e) && (x.e.sup || {}).status === "Waiting").reduce((a, x) => a + num(x.e.sup.claim), 0));
+  return '<button type="button" class="tile wide" data-tile="suppliers"><small>Suppliers</small><b>Search suppliers, balances and claims</b><span class="go">Account of every supplier. Tap to open</span></button><button type="button" class="tile wide" data-tile="credits"><small>Credit entries</small><b>Shortage, damage and returns on old orders</b><span class="go">' + (wait ? inr(wait) + " claims waiting from suppliers. " : "") + 'Tap to open</span></button>' +
+    '<button type="button" class="tile wide lossT" data-tile="losses"><small>Losses</small><b>' + (l.length ? "This month " + inr(t) + " · " + l.length + (l.length === 1 ? " entry" : " entries") : "No losses this month") + '</b><span class="go">Credit not recovered from suppliers. Tap to open</span></button>';
+};
+
+/* ---------- Suppliers ---------- */
+const skey = (o) => String((o.supplier || {}).name || "").trim().toLowerCase().replace(/\s+/g, " ");
+let SP = { q: "", f: "all", open: "", msg: "" };
+function suppliers(){
+  const m = {};
+  orders.filter((o) => o.status !== "Cancelled" && skey(o)).forEach((o) => { const k = skey(o), s = (m[k] = m[k] || { key: k, name: String(o.supplier.name).trim(), phone: "", city: "", os: [], lots: new Set(), gstin: "" }); s.os.push(o); if (o.supplier.phone) s.phone = o.supplier.phone; if (o.supplier.gstin) s.gstin = o.supplier.gstin; if (o.supplier.address && !s.city) s.city = String(o.supplier.address).split(/[\n,]/).filter(Boolean).pop().trim(); lotsOf(o).forEach((l) => s.lots.add(l)); });
+  Object.values(m).forEach((s) => {
+    s.bought = 0; s.paid = 0; s.claims = [];
+    s.os.forEach((o) => { const c = calc(o); s.bought += c.sup; s.paid += c.supPaid; (o.credits || []).forEach((e) => { if (e && e.sup && skey({ supplier: { name: e.sup.name } }) === s.key) s.claims.push({ o, e }); }); });
+    const lc = s.claims.filter((x) => live(x.e)); s.adj = r2(lc.filter((x) => x.e.sup.status === "Adjusted in next payment").reduce((a, x) => a + num(x.e.sup.claim), 0)); s.wait = r2(lc.filter((x) => x.e.sup.status === "Waiting").reduce((a, x) => a + num(x.e.sup.claim), 0)); s.got = r2(lc.filter((x) => x.e.sup.status === "Money received").reduce((a, x) => a + num(x.e.sup.claim), 0));
+    s.bought = r2(s.bought); s.paid = r2(s.paid); s.owe = r2(s.bought - s.paid - s.adj);
+  });
+  return Object.values(m);
+}
+function spList(){
+  const toks = SP.q.toLowerCase().split(/\s+/).filter(Boolean), all = suppliers();
+  const f = all.filter((s) => { const hay = [s.name, s.phone, s.city, s.gstin, Array.from(s.lots).join(" "), s.os.map((o) => o.orderNo).join(" ")].join(" ").toLowerCase(), ns = hay.replace(/\s+/g, ""); return toks.every((t) => hay.indexOf(t) >= 0 || ns.indexOf(t) >= 0) && (SP.f === "all" || (SP.f === "owe" && s.owe > 0.5) || (SP.f === "clm" && s.wait > 0.5) || (SP.f === "clr" && s.owe <= 0.5)); }).sort((a, b) => b.owe - a.owe || a.name.localeCompare(b.name));
+  const owe = f.reduce((a, s) => a + Math.max(0, s.owe), 0), wait = f.reduce((a, s) => a + s.wait, 0), bought = f.reduce((a, s) => a + s.bought, 0);
+  const chips = [["all", "All"], ["owe", "You owe"], ["clm", "Claims waiting"], ["clr", "Cleared"]];
+  return '<h2 style="margin-top:0">Suppliers</h2><p class="hint">Private to you. Search a supplier by name, phone, city, GST number, lot number or order number.</p><input id="spQ" type="search" autocomplete="off" placeholder="Search supplier, phone, city or lot number" value="' + esc(SP.q) + '"><div class="dchips">' + chips.map((c) => '<button type="button" data-sp="flt" data-t="' + c[0] + '" class="' + (SP.f === c[0] ? "on" : "") + '">' + c[1] + '</button>').join("") + '</div>' +
+    '<div class="ocard" style="cursor:default;background:#f3f0e8;border-radius:12px;padding:.8rem"><b>' + f.length + (f.length === 1 ? " supplier" : " suppliers") + '</b> &middot; Bought ' + inr(bought) + '<br><b>You owe suppliers ' + inr(owe) + '</b>' + (wait > 0.5 ? '<br><span style="color:#a82a1c">Claims waiting from suppliers ' + inr(wait) + '</span>' : "") + '</div>' + (SP.msg ? '<p class="hint" style="font-weight:600;color:#0d6b33">' + esc(SP.msg) + '</p>' : "") +
+    (f.length ? f.map((s) => '<div class="ocard" style="cursor:default"><div class="exr1"><b style="font-size:1.05rem">' + esc(s.name) + '</b><b>' + inr(Math.max(0, s.owe)) + '</b></div><div class="hint" style="margin:.1rem 0">' + esc([s.phone ? prettyPhone(s.phone) : "", s.city].filter(Boolean).join(" · ")) + '</div><span class="pill">' + s.os.length + (s.os.length === 1 ? " order" : " orders") + '</span><span class="pill">' + s.lots.size + (s.lots.size === 1 ? " lot" : " lots") + '</span>' + (s.owe > 0.5 ? '<span class="pill bad">You owe ' + inr(s.owe) + '</span>' : '<span class="pill ok">Cleared</span>') + (s.wait > 0.5 ? '<span class="pill warn">Claim waiting ' + inr(s.wait) + '</span>' : "") + '<div class="bizbtn"><button type="button" class="small primary" data-sp="acct" data-t="' + esc(s.key) + '">Account</button><button type="button" class="small" data-sp="share" data-t="' + esc(s.key) + '">Share statement</button></div></div>').join("") : '<p class="hint">No supplier found. Try a name, phone, city or lot number.</p>');
+}
+function ledger(s){
+  const rows = [];
+  s.os.forEach((o) => { const c = calc(o); if (c.sup > 0) rows.push({ d: o.orderDate || "", t: "Purchase", lot: lotsOf(o).join(", "), txt: "Purchase" + (lotsOf(o).length ? " · Lot " + lotsOf(o).join(", ") : "") + " · " + (o.items || []).map((i) => i.name).filter(Boolean).slice(0, 2).join(", "), priv: " · Order " + o.orderNo, amt: c.sup, kind: "pur" }); (o.supplierPayments || []).forEach((p) => { if (num(p.amount) > 0) rows.push({ d: p.date || o.orderDate || "", txt: "Paid · " + (p.mode || "Payment"), priv: "", amt: num(p.amount), kind: "pay" }); }); });
+  s.claims.filter((x) => live(x.e)).forEach((x) => rows.push({ d: x.e.date || "", txt: "Claim · " + (x.e.sup.lot ? "Lot " + x.e.sup.lot + " · " : "") + (WHYL[x.e.why] || "Credit") + (x.e.qty ? " " + x.e.qty : ""), priv: " · " + x.e.no + " · Order " + x.o.orderNo, amt: num(x.e.sup.claim), kind: "clm", st: x.e.sup.status, ref: x }));
+  rows.sort((a, b) => String(a.d).localeCompare(String(b.d)) || (a.kind === "pur" ? -1 : 1)); let bal = 0; rows.forEach((r) => { if (r.kind === "pur") bal += r.amt; else if (r.kind === "pay") bal -= r.amt; else if (r.st === "Adjusted in next payment") bal -= r.amt; r.bal = r2(bal); }); return rows;
+}
+function acctHtml(key){
+  const s = suppliers().find((x) => x.key === key); if (!s) return '<p class="hint">Supplier not found.</p>'; const rows = ledger(s);
+  const row = (a, b, cls) => '<div class="exr1" style="margin-top:.3rem"><span>' + a + '</span><span' + (cls ? ' style="color:' + cls + '"' : "") + '>' + b + '</span></div>';
+  return '<button type="button" class="small" data-sp="list" style="margin-top:0">&lsaquo; All suppliers</button><h2 style="margin:.5rem 0 .1rem">' + esc(s.name) + '</h2><div class="hint">' + esc([s.phone ? prettyPhone(s.phone) : "", s.city, s.gstin].filter(Boolean).join(" · ")) + (s.lots.size ? " · Lots " + esc(Array.from(s.lots).join(", ")) : "") + '</div>' +
+    '<div class="ocard" style="cursor:default">' + row("Total bought", inr(s.bought)) + row("Paid", inr(s.paid)) + (s.adj ? row("Claims adjusted in payment", "-" + inr(s.adj)) : "") + row("<b>You owe</b>", "<b>" + inr(s.owe) + "</b>", "#a82a1c") + (s.wait > 0.5 ? row("Claims waiting (supplier owes you)", inr(s.wait), "#b7791f") : "") + (s.got > 0.5 ? row("Claims money received", inr(s.got), "#0d6b33") : "") + '</div>' +
+    '<button type="button" class="small primary" data-sp="share" data-t="' + esc(s.key) + '" style="width:100%">Share statement on WhatsApp</button>' + (SP.msg ? '<p class="hint" style="font-weight:600;color:#0d6b33">' + esc(SP.msg) + '</p>' : "") +
+    '<h3 style="margin:1rem 0 .2rem">Account, date wise</h3>' + (rows.length ? rows.map((r) => r.kind !== "clm" ? '<div class="ocard" style="cursor:default"><div class="exr1"><span>' + esc(r.txt) + '<div class="hint">' + esc(fd(r.d)) + esc(r.priv || "") + '</div></span><span style="text-align:right"><b style="color:' + (r.kind === "pay" ? "#0d6b33" : "inherit") + '">' + (r.kind === "pay" ? "-" : "+") + inr(r.amt) + '</b><div class="hint">Bal ' + inr(r.bal) + '</div></span></div></div>' :
+      '<div class="ocard" style="cursor:default;background:#fbf4e6;border-left:4px solid #b7791f;padding-left:.6rem"><div class="exr1"><span><b>' + esc(r.txt) + '</b><div class="hint">' + esc(fd(r.d)) + esc(r.priv) + ' &middot; from a credit entry</div></span><span style="text-align:right"><b>' + inr(r.amt) + '</b><div class="hint">Bal ' + inr(r.bal) + '</div></span></div><div class="dchips" style="margin:.4rem 0 0">' + CST.map((t) => '<button type="button" data-sp="cst" data-t="' + esc(r.ref.o.orderNo + "|" + r.ref.e.id + "|" + t) + '" class="' + (r.st === t ? "on" : "") + '" style="padding:.25rem .6rem;font-size:.78rem">' + (t === "Adjusted in next payment" ? "Adjusted" : t) + '</button>').join("") + '</div></div>').join("") : '<p class="hint">No entries yet.</p>') +
+    '<div class="ocard" style="cursor:default"><b>How claims work</b><p class="hint" style="margin:.2rem 0">Every credit entry puts a claim line here, even if you are not asking the supplier for money (then it shows "Not claimed"). <b>Waiting</b> means the supplier owes you. <b>Adjusted</b> lowers what you owe on your next payment. <b>Money received</b> means the supplier paid you back. <b>Rejected</b> and <b>Not claimed</b> stay your loss. Customer names are never shown to suppliers.</p></div>';
+}
+function stmtText(s){
+  const rows = ledger(s), L2 = ["*Statement - " + s.name + "*", "AK Brands Marketing© · up to " + fd(todayISO()), ""];
+  rows.forEach((r) => { L2.push(fd(r.d) + "  " + r.txt.replace(/ · /g, " - ") + "  " + (r.kind === "pay" ? "-" : (r.kind === "clm" ? "" : "+")) + inr(r.amt) + (r.kind === "clm" ? " (" + (r.st === "Adjusted in next payment" ? "to adjust in payment" : r.st) + ")" : "")); });
+  L2.push("", "Bought: " + inr(s.bought), "Paid: " + inr(s.paid)); if (s.adj) L2.push("Claims adjusted: -" + inr(s.adj)); L2.push("*Balance payable: " + inr(Math.max(0, s.owe)) + "*"); if (s.wait > 0.5) L2.push("Claims pending with you: " + inr(s.wait)); return L2.join("\n");
+}
+async function shareStmt(key){
+  const s = suppliers().find((x) => x.key === key); if (!s) return; const text = stmtText(s), ph = normPhone(s.phone);
+  try { if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text); } catch (e) {}
+  window.open("https://wa.me/" + (ph.length >= 10 ? (ph.length === 10 ? "91" + ph : ph) : "") + "?text=" + encodeURIComponent(text), "_blank"); SP.msg = "Statement opened in WhatsApp (and copied). Customer names are not in it."; spDraw();
+}
+async function setClaim(orderNo, id, st){
+  const o = orders.find((x) => x.orderNo === orderNo); if (!o) return; const e = (o.credits || []).find((x) => x.id === id); if (!e || !e.sup) return;
+  try { await putCredits(o, (o.credits || []).map((x) => x.id === id ? Object.assign({}, x, { sup: Object.assign({}, x.sup, { status: st, statusDate: todayISO() }) }) : x)); SP.msg = e.no + " is now: " + st + "."; }
+  catch (err) { console.error(err); SP.msg = "That did not save. " + (err instanceof UserError ? err.message : saveWhy(err)); }
+  try { renderTiles(); } catch (x) {} spDraw();
+}
+function spDraw(){ const b = $("detailBody"); if (!b) return; b.innerHTML = '<div id="spRoot">' + (SP.open ? acctHtml(SP.open) : spList()) + '</div>'; }
+function spOpen(){ SP = { q: "", f: "all", open: "", msg: "" }; spDraw(); }
+window.spOpen = spOpen; window.ceOpen = ceOpen; window.ceLossOpen = lossOpen;
+
+/* ---------- events ---------- */
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("[data-ce],[data-cel],[data-sp],[data-ce-go]"); if (!b) return;
+  if (b.hasAttribute("data-ce-go")) { showDetail("credits"); return; }
+  if (b.hasAttribute("data-cel")) { if (!$("detailBody")) return; L.period = b.getAttribute("data-t"); lossOpen(); return; }
+  if (b.hasAttribute("data-sp")) {
+    if (!$("spRoot")) return; const a = b.getAttribute("data-sp"), t = b.getAttribute("data-t") || "";
+    if (a === "flt") { SP.f = t; spDraw(); } else if (a === "acct") { SP.open = t; SP.msg = ""; spDraw(); window.scrollTo(0, 0); } else if (a === "list") { SP.open = ""; SP.msg = ""; spDraw(); window.scrollTo(0, 0); } else if (a === "share") shareStmt(t); else if (a === "cst") { const p = t.split("|"); setClaim(p[0], p[1], p[2]); }
+    return;
+  }
+  if (!$("ceRoot")) return; const a = b.getAttribute("data-ce"), t = b.getAttribute("data-t") || "";
+  if (a === "new") { C = Object.assign(blank(), { view: "find" }); draw(); }
+  else if (a === "list") { C = blank(); draw(); window.scrollTo(0, 0); }
+  else if (a === "change") { C.view = "find"; C.ord = ""; C.err = ""; draw(); }
+  else if (a === "pick") { Object.assign(C, { ord: t, view: "form", why: "short", li: 0, qty: "", amt: "", stock: false, claim: "", claimTouched: false, sup: true, err: "", how: "refund" }); draw(); window.scrollTo(0, 0); }
+  else if (a === "why") { C.why = t; C.err = ""; C.stock = false; C.claimTouched = false; draw(); }
+  else if (a === "how") { C.how = t; draw(); }
+  else if (a === "save") save();
+  else if (a === "cancel1") { C.cancel = t; draw(); } else if (a === "cancel0") { C.cancel = ""; draw(); } else if (a === "cancel2") { const p = t.split("|"); cancelEntry(p[0], p[1]); }
+  else if (a === "useadv") { const p = t.split("|"); useAdvance(p[0], p[1]); }
+});
+document.addEventListener("input", (e) => {
+  const t = e.target; if (!t || !t.id) return;
+  const keep = (fn) => { const p = t.selectionStart; fn(); const x = $(t.id); if (x) { x.focus(); try { x.setSelectionRange(p, p); } catch (er) {} } };
+  if (t.id === "ceOq") keep(() => { C.oq = t.value; draw(); });
+  else if (t.id === "ceQ") keep(() => { C.q = t.value; draw(); });
+  else if (t.id === "spQ") keep(() => { SP.q = t.value; spDraw(); });
+  else if ($("ceRoot") && t.id === "ceQty") keep(() => { C.qty = t.value; C.err = ""; draw(); });
+  else if ($("ceRoot") && t.id === "ceAmt") keep(() => { C.amt = t.value; C.err = ""; draw(); });
+  else if ($("ceRoot") && t.id === "ceClaim") keep(() => { C.claim = t.value; C.claimTouched = true; draw(); });
+  else if ($("ceRoot") && t.id === "ceNote") C.note = t.value;
+});
+document.addEventListener("change", (e) => {
+  const t = e.target; if (!t || !t.id) return;
+  if (t.id === "cl_from" || t.id === "cl_to") { L.from = String(($("cl_from") || {}).value || ""); L.to = String(($("cl_to") || {}).value || ""); lossOpen(); return; }
+  if (!$("ceRoot")) return;
+  if (t.id === "ceLi") { C.li = Number(t.value) || 0; C.claimTouched = false; draw(); }
+  else if (t.id === "ceDate") C.date = t.value;
+  else if (t.id === "ceMode") C.mode = t.value;
+  else if (t.id === "ceStock") { C.stock = t.checked; if (t.checked) C.sup = false; draw(); }
+  else if (t.id === "ceSup") { C.sup = t.checked; draw(); }
+});
+})();
+
 
 window.__ordersReady = true;
 </script>

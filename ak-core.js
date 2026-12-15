@@ -115,8 +115,12 @@ export function calc(o){
   let chTaxable = 0, chTax = 0, chTotal = 0, chCost = 0;
   chargeList.filter((c) => c.payer === "customer").forEach((c) => { const t = splitTax(num(c.amount), num(c.gst), mode); chTaxable += t.taxable; chTax += t.tax; chTotal += t.total; chCost += num(c.cost); });
   const payable = goodsTotal + fs.total + chTotal;
-  const received = (o.payments || []).reduce((a, p) => a + num(p.amount), 0);
-  const balance = r2(payable - received);
+  /* Credit entries (shortage, damage, return): the order itself is never edited. The credit lowers what the customer owes; money that left the order (refund, kept as advance, moved to other orders) lowers received. */
+  const crList = (o.credits || []).filter((x) => x && !x.cancelled);
+  const creditAmt = r2(crList.reduce((a, x) => a + num(x.credit), 0));
+  const creditOut = r2(crList.reduce((a, x) => a + num(x.refunded) + num(x.held) + (x.applied || []).reduce((b2, y) => b2 + num(y && y.amount), 0), 0));
+  const received = (o.payments || []).reduce((a, p) => a + num(p.amount), 0) - creditOut;
+  const balance = r2(payable - creditAmt - received);
   const supPaid = (o.supplierPayments || []).reduce((a, p) => a + num(p.amount), 0);
   const supDue = r2(sup - supPaid);
   const profit = r2(taxable + chTaxable - sup - freightCost - extraCost - chCost);
@@ -124,7 +128,7 @@ export function calc(o){
   const payStatus = payable <= 0 ? "No amount yet" : (balance <= 0 ? "Paid in full" : (received > 0 ? "Part paid" : "Unpaid"));
   const supStatus = sup <= 0 ? "No supplier amount" : (supDue <= 0 ? "Paid" : (supPaid > 0 ? "Part paid" : "Not paid"));
   return { lines, mode, goods: r2(goods), taxable: r2(taxable), goodsTax: r2(goodsTax), freightTax: fs.tax, tax: r2(goodsTax + fs.tax + chTax), chargesBilled: r2(chTotal), chargesTaxable: r2(chTaxable), chargesTax: r2(chTax), chargesCost: r2(chCost), freightBilled, freightTotal: fs.total, freightCost, extraCost,
-    payable: r2(payable), received: r2(received), balance, sup: r2(sup), supPaid: r2(supPaid), supDue, profit, margin, payStatus, supStatus };
+    payable: r2(payable), credit: creditAmt, creditOut, received: r2(received), balance, sup: r2(sup), supPaid: r2(supPaid), supDue, profit, margin, payStatus, supStatus };
 }
 
 /* What the customer may see. No supplier price, supplier payments, profit or margin. */
@@ -351,11 +355,12 @@ export function buildOrderView(o){
     return { lotNo: it.lotNo || "", name: plain(it.name), qty: q ? q.toLocaleString("en-IN") + " " + (it.unit || "Pcs") : "", rate: rateText(it, "\u20B9"), amount: r2(q * num(it.custRate)) };
   });
   const extras = (o.otherCharges || []).filter((x) => x && x.payer === "customer" && num(x.amount) > 0).map((x) => ({ label: String(x.label || "Additional charge").slice(0, 40), amount: splitTax(num(x.amount), num(x.gst), c.mode).total }));
+  (o.credits || []).filter((x) => x && !x.cancelled && num(x.credit) > 0).forEach((x) => extras.push({ label: ("Credit: " + (x.whyLabel || "adjustment")).slice(0, 40), amount: -r2(num(x.credit)) }));
   return {
     orderNo: o.orderNo || "", orderDate: o.orderDate || "", status: o.status || "Booked", extras,
     customerName: o.customer.firm || o.customer.name || "",
     items, mode: c.mode, goods: c.goods, gstAdded: c.mode === "excl" ? c.goodsTax : 0, gstIncluded: c.mode === "incl" ? c.tax : 0,
-    freight: c.freightTotal, total: c.payable, received: c.received, balance: Math.max(0, c.balance),
+    freight: c.freightTotal, total: r2(c.payable - c.credit), received: c.received, balance: Math.max(0, c.balance),
     payments: (o.payments || []).filter((p) => num(p.amount) > 0).map((p) => ({ date: p.date || "", kind: p.kind || "Part payment", amount: num(p.amount) })),
     delivery: { transporter: d.transporter || "", lr: d.lr || "", dispatchDate: d.dispatchDate || "", expectedDate: d.expectedDate || "", deliveredDate: d.deliveredDate || "", note: d.note || "" }
   };
