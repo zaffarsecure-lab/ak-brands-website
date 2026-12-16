@@ -436,12 +436,14 @@ button.docbtn[disabled]{opacity:.6;cursor:wait}
       <datalist id="dlGst"><option value="0"></option><option value="5"></option><option value="18"></option><option value="40"></option></datalist>
       <div id="itemsBox"></div>
       <button class="small" type="button" data-add="items">Add another product</button>
+      <div id="ceBox"></div>
     </section>
 
     <section class="panel">
       <h2>3. Customer payments</h2>
       <p class="hint">Token amount, part payments and balance. Add one line per payment received.</p>
       <div id="paymentsBox"></div>
+      <div id="refBox"></div>
       <button class="small" type="button" data-add="payments">Add a payment</button>
       <button class="small" type="button" id="addBalance">Add balance as received</button>
     </section>
@@ -503,6 +505,7 @@ button.docbtn[disabled]{opacity:.6;cursor:wait}
       <input id="s_gstin" type="text" maxlength="15" autocapitalize="characters" placeholder="Example: 29ABCDE1234F1Z5" data-sec="supplier" data-k="gstin">
       <label>Payments made to the supplier</label>
       <div id="supPaymentsBox"></div>
+      <div id="supRefBox"></div>
       <button class="small" type="button" data-add="supplierPayments">Add a supplier payment</button>
       <button class="small" type="button" id="supPaidFull">Mark supplier paid in full</button>
     </section>
@@ -3065,6 +3068,7 @@ function renderDynamic(){
   $("itemsBox").innerHTML = state.items.map((it, i) => itemRowHtml(it, i)).join("");
   $("paymentsBox").innerHTML = state.payments.length ? state.payments.map((p, i) => payRowHtml(p, i, "payments", true)).join("") : '<p class="hint" style="margin-top:.6rem">No payments recorded yet.</p>';
   $("supPaymentsBox").innerHTML = state.supplierPayments.length ? state.supplierPayments.map((p, i) => payRowHtml(p, i, "supplierPayments", false)).join("") : '<p class="hint">No supplier payments recorded yet.</p>';
+  try { window.rfOrder(); } catch (e) { console.error(e); }
 }
 /* ---------- Order Confirmed (WhatsApp) and the customer-safe page ---------- */
 const viewUrl = () => orderLink(state, state.viewToken);
@@ -4770,7 +4774,7 @@ const WHYL = {}; WHY.forEach((w) => { WHYL[w[0]] = w[1]; });
 const HOW = [["refund", "Return money now", "We pay back to the customer"], ["adj", "Adjust on other orders", "Reduce the customer's other open orders"], ["adv", "Keep as advance", "Use it on a later order"]];
 const CST = ["Not claimed", "Waiting", "Money received", "Adjusted in next payment", "Rejected"];
 const live = (e) => e && !e.cancelled;
-const recOf = (e) => { const s = e.sup || {}; return (s.status === "Money received" || s.status === "Adjusted in next payment") ? num(s.claim) : 0; };
+const recOf = (e) => { const s = e.sup || {}; if (s.status === "Money received") return (s.recAmt != null && s.recAmt !== "") ? num(s.recAmt) : num(s.claim); return s.status === "Adjusted in next payment" ? num(s.claim) : 0; };
 const lossOf = (e) => live(e) ? Math.max(0, r2(num(e.credit) - recOf(e) - num(e.stock))) : 0;
 const entries = () => { const L = []; orders.forEach((o) => (o.credits || []).forEach((e) => { if (e) L.push({ o, e }); })); return L; };
 const inR = (d, r) => String(d || "") >= r.from && String(d || "") <= r.to;
@@ -4790,7 +4794,7 @@ function openOthers(o){ return orders.filter((x) => x.orderNo !== o.orderNo && g
 function allocate(o, amount){ let left = r2(amount); const rows = []; openOthers(o).forEach((x) => { if (left <= 0.5) return; const a = Math.min(left, r2(calc(x).balance)); if (a > 0) { rows.push({ o: x, amt: r2(a) }); left = r2(left - a); } }); return { rows, left: Math.max(0, left) }; }
 
 /* ---------- credit entry screen ---------- */
-const blank = () => ({ acct: "", view: "list", q: "", ord: "", oq: "", why: "short", li: 0, qty: "", amt: "", how: "refund", mode: "UPI", date: todayISO(), note: "", stock: false, sup: true, claim: "", claimTouched: false, err: "", busy: false, done: null, cancel: "" });
+const blank = () => ({ det: "", back: "", acct: "", view: "list", q: "", ord: "", oq: "", why: "short", li: 0, qty: "", amt: "", how: "refund", mode: "UPI", date: todayISO(), note: "", stock: false, sup: true, claim: "", claimTouched: false, err: "", busy: false, done: null, cancel: "" });
 let C = blank();
 const ordOf = () => orders.find((o) => o.orderNo === C.ord);
 function comp(){
@@ -4846,24 +4850,23 @@ function formHtml(){
   return h;
 }
 function listHtml(){
-  const toks = C.q.toLowerCase().split(/\s+/).filter(Boolean), all = entries().sort((a, b) => String(b.e.date).localeCompare(String(a.e.date)) || String(b.e.no).localeCompare(String(a.e.no)));
-  const f = all.filter((x) => { const hay = [x.e.no, x.o.orderNo, nameOf(x.o), lotsOf(x.o).join(" "), WHYL[x.e.why] || "", (x.e.sup || {}).name].join(" ").toLowerCase(); return toks.every((t) => hay.indexOf(t) >= 0); });
+  const all = ceAll(), f = ceF();
   const adv = all.filter((x) => live(x.e) && num(x.e.held) > 0.5);
   return '<h2 style="margin-top:0">Credit entries</h2><p class="hint">Shortage, damaged stock or a return on an old order. The order itself is never edited. A dated credit entry is added under it, in the supplier\'s account, and any loss goes to Profit and Loss.</p><button type="button" class="small primary" data-ce="new" style="width:100%;margin-top:.2rem">New credit entry</button>' +
     (adv.length ? '<div class="ocard" style="cursor:default"><b>Advance held for customers</b>' + adv.map((x) => '<div class="exr1" style="margin-top:.3rem"><span>' + esc(nameOf(x.o)) + ' &middot; ' + esc(x.e.no) + '</span><span><b>' + inr(x.e.held) + '</b> <button type="button" class="small" style="margin:0 0 0 .4rem;padding:.3rem .6rem" data-ce="useadv" data-t="' + esc(x.o.orderNo + "|" + x.e.id) + '">Use now</button></span></div>').join("") + '</div>' : '') +
-    '<input id="ceQ" type="search" autocomplete="off" placeholder="Search entry, order, lot or customer" value="' + esc(C.q) + '" style="margin:.6rem 0 .3rem">' + (C.err ? '<p class="hint" style="font-weight:600;color:#0d6b33">' + esc(C.err) + '</p>' : "") +
+    '<input id="ceQ" type="search" autocomplete="off" placeholder="Search entry, order, lot or customer" value="' + esc(C.q) + '" style="margin:.6rem 0 .3rem">' + xBoxHtml("ce") + (C.err ? '<p class="hint" style="font-weight:600;color:#0d6b33">' + esc(C.err) + '</p>' : "") +
     (f.length ? f.map((x) => entryHtml(x.o, x.e)).join("") : '<p class="hint">' + (all.length ? "Nothing matches that search." : "No credit entries yet.") + '</p>');
 }
 function entryHtml(o, e){
   const s = e.sup || {}, l = lossOf(e);
-  return '<div class="ocard" style="cursor:default' + (e.cancelled ? ";opacity:.55" : "") + '"><div class="exr1"><b>' + esc(e.no) + ' &middot; Order ' + esc(o.orderNo) + '</b><b>' + inr(e.credit) + '</b></div><div class="hint" style="margin:.1rem 0">' + esc(nameOf(o)) + ' &middot; ' + esc(fd(e.date)) + ' &middot; ' + esc(WHYL[e.why] || "Credit") + (e.qty ? " " + esc(e.qty) : "") + '</div>' +
+  return '<div class="ocard" style="cursor:default' + (e.cancelled ? ";opacity:.55" : "") + '"><div data-ce="det" data-t="' + esc(o.orderNo + "|" + e.id) + '" style="cursor:pointer"><div class="exr1"><b>' + esc(e.no) + ' &middot; Order ' + esc(o.orderNo) + '</b><b>' + inr(e.credit) + '</b></div><div class="hint" style="margin:.1rem 0">' + esc(nameOf(o)) + ' &middot; ' + esc(fd(e.date)) + ' &middot; ' + esc(WHYL[e.why] || "Credit") + (e.qty ? " " + esc(e.qty) : "") + '</div>' +
     (e.cancelled ? '<span class="pill">Cancelled' + (e.cancelReason ? ": " + esc(e.cancelReason) : "") + '</span>' : (num(e.refunded) ? '<span class="pill">Returned ' + inr(e.refunded) + '</span>' : "") + (num(e.held) ? '<span class="pill warn">Advance held ' + inr(e.held) + '</span>' : "") + ((e.applied || []).length ? '<span class="pill">Moved ' + inr((e.applied || []).reduce((a, y) => a + num(y.amount), 0)) + '</span>' : "") + (s.name ? '<span class="pill ' + (s.status === "Waiting" ? "warn" : (s.status === "Rejected" ? "bad" : "ok")) + '">' + esc(s.status) + (num(s.claim) ? " " + inr(s.claim) : "") + '</span>' : "") + '<span class="pill bad">Loss ' + inr(l) + '</span>') +
-    (e.note ? '<div class="hint">' + esc(e.note) + '</div>' : "") +
+    '<div class="hint" style="margin:.2rem 0 0">Tap for details &rsaquo;</div></div>' + (e.note ? '<div class="hint">' + esc(e.note) + '</div>' : "") +
     (!e.cancelled ? (C.cancel === e.id ? '<div class="hint" style="margin-top:.4rem;font-weight:600">Cancel this credit? The order goes back as it was. The entry stays in the list, marked cancelled.</div><div class="bizbtn"><button type="button" class="small" data-ce="cancel2" data-t="' + esc(o.orderNo + "|" + e.id) + '">Yes, cancel it</button><button type="button" class="small" data-ce="cancel0">No</button></div>' : '<div class="bizbtn"><button type="button" class="small" data-ce="cancel1" data-t="' + esc(e.id) + '">Cancel entry</button></div>') : "") + '</div>';
 }
 function draw(){
   const body = $("detailBody"); if (!body) return;
-  body.innerHTML = '<div id="ceRoot">' + (C.view === "list" ? listHtml() : (C.view === "find" ? '<button type="button" class="small" data-ce="list" style="margin-top:0">&lsaquo; Credit entries</button><h2 style="margin:.5rem 0 0">New credit entry</h2>' + findHtml() : (C.view === "form" ? formHtml() : doneHtml()))) + '</div>';
+  body.innerHTML = '<div id="ceRoot">' + (C.view === "list" ? listHtml() : (C.view === "find" ? '<button type="button" class="small" data-ce="list" style="margin-top:0">&lsaquo; Credit entries</button><h2 style="margin:.5rem 0 0">New credit entry</h2>' + findHtml() : (C.view === "form" ? formHtml() : (C.view === "detail" ? detHtml() : doneHtml())))) + '</div>';
 }
 function doneHtml(){
   const r = C.done || {}; return '<h2 style="margin-top:0">Saved</h2><div class="ocard" style="cursor:default;background:rgba(2,195,163,.12)"><b>' + esc(r.no) + '</b> saved on order ' + esc(r.order) + ' for <b>' + inr(r.credit) + '</b>.<div class="hint">' + (r.lines || []).map(esc).join("<br>") + '</div></div><button type="button" class="small primary" data-ce="new" style="width:100%">Add another credit entry</button><button type="button" class="small" data-ce="list" style="width:100%">Back to credit entries</button>';
@@ -4941,14 +4944,15 @@ window.ceTileHtml = () => {
 
 /* ---------- Suppliers ---------- */
 const skey = (o) => String((o.supplier || {}).name || "").trim().toLowerCase().replace(/\s+/g, " ");
-let SP = { q: "", f: "all", open: "", msg: "" };
+const spBlank = () => ({ q: "", f: "all", open: "", msg: "", aq: "", af: "all", xo: true, sheet: -1, rc: null });
+let SP = spBlank();
 function suppliers(){
   const m = {};
   orders.filter((o) => o.status !== "Cancelled" && skey(o)).forEach((o) => { const k = skey(o), s = (m[k] = m[k] || { key: k, name: String(o.supplier.name).trim(), phone: "", city: "", os: [], lots: new Set(), gstin: "" }); s.os.push(o); if (o.supplier.phone) s.phone = o.supplier.phone; if (o.supplier.gstin) s.gstin = o.supplier.gstin; if (o.supplier.address && !s.city) s.city = String(o.supplier.address).split(/[\n,]/).filter(Boolean).pop().trim(); lotsOf(o).forEach((l) => s.lots.add(l)); });
   Object.values(m).forEach((s) => {
     s.bought = 0; s.paid = 0; s.claims = [];
     s.os.forEach((o) => { const c = calc(o); s.bought += c.sup; s.paid += c.supPaid; (o.credits || []).forEach((e) => { if (e && e.sup && skey({ supplier: { name: e.sup.name } }) === s.key) s.claims.push({ o, e }); }); });
-    const lc = s.claims.filter((x) => live(x.e)); s.adj = r2(lc.filter((x) => x.e.sup.status === "Adjusted in next payment").reduce((a, x) => a + num(x.e.sup.claim), 0)); s.wait = r2(lc.filter((x) => x.e.sup.status === "Waiting").reduce((a, x) => a + num(x.e.sup.claim), 0)); s.got = r2(lc.filter((x) => x.e.sup.status === "Money received").reduce((a, x) => a + num(x.e.sup.claim), 0));
+    const lc = s.claims.filter((x) => live(x.e)); s.adj = r2(lc.filter((x) => x.e.sup.status === "Adjusted in next payment").reduce((a, x) => a + num(x.e.sup.claim), 0)); s.wait = r2(lc.filter((x) => x.e.sup.status === "Waiting").reduce((a, x) => a + num(x.e.sup.claim), 0)); s.got = r2(lc.filter((x) => x.e.sup.status === "Money received").reduce((a, x) => a + recOf(x.e), 0));
     s.bought = r2(s.bought); s.paid = r2(s.paid); s.owe = r2(s.bought - s.paid - s.adj);
   });
   return Object.values(m);
@@ -4960,27 +4964,77 @@ function spList(){
   const chips = [["all", "All"], ["owe", "You owe"], ["clm", "Claims waiting"], ["clr", "Cleared"]];
   return '<h2 style="margin-top:0">Suppliers</h2><p class="hint">Private to you. Search a supplier by name, phone, city, GST number, lot number or order number.</p><input id="spQ" type="search" autocomplete="off" placeholder="Search supplier, phone, city or lot number" value="' + esc(SP.q) + '"><div class="dchips">' + chips.map((c) => '<button type="button" data-sp="flt" data-t="' + c[0] + '" class="' + (SP.f === c[0] ? "on" : "") + '">' + c[1] + '</button>').join("") + '</div>' +
     '<div class="ocard" style="cursor:default;background:#f3f0e8;border-radius:12px;padding:.8rem"><b>' + f.length + (f.length === 1 ? " supplier" : " suppliers") + '</b> &middot; Bought ' + inr(bought) + '<br><b>You owe suppliers ' + inr(owe) + '</b>' + (wait > 0.5 ? '<br><span style="color:#a82a1c">Claims waiting from suppliers ' + inr(wait) + '</span>' : "") + '</div>' + (SP.msg ? '<p class="hint" style="font-weight:600;color:#0d6b33">' + esc(SP.msg) + '</p>' : "") +
-    (f.length ? f.map((s) => '<div class="ocard" style="cursor:default"><div class="exr1"><b style="font-size:1.05rem">' + esc(s.name) + '</b><b>' + inr(Math.max(0, s.owe)) + '</b></div><div class="hint" style="margin:.1rem 0">' + esc([s.phone ? prettyPhone(s.phone) : "", s.city].filter(Boolean).join(" · ")) + '</div><span class="pill">' + s.os.length + (s.os.length === 1 ? " order" : " orders") + '</span><span class="pill">' + s.lots.size + (s.lots.size === 1 ? " lot" : " lots") + '</span>' + (s.owe > 0.5 ? '<span class="pill bad">You owe ' + inr(s.owe) + '</span>' : '<span class="pill ok">Cleared</span>') + (s.wait > 0.5 ? '<span class="pill warn">Claim waiting ' + inr(s.wait) + '</span>' : "") + '<div class="bizbtn"><button type="button" class="small primary" data-sp="acct" data-t="' + esc(s.key) + '">Account</button><button type="button" class="small" data-sp="share" data-t="' + esc(s.key) + '">Share statement</button></div></div>').join("") : '<p class="hint">No supplier found. Try a name, phone, city or lot number.</p>');
+    xBoxHtml("sup") + (f.length ? f.map((s) => '<div class="ocard" style="cursor:default"><div class="exr1"><b style="font-size:1.05rem">' + esc(s.name) + '</b><b>' + inr(Math.max(0, s.owe)) + '</b></div><div class="hint" style="margin:.1rem 0">' + esc([s.phone ? prettyPhone(s.phone) : "", s.city].filter(Boolean).join(" · ")) + '</div><span class="pill">' + s.os.length + (s.os.length === 1 ? " order" : " orders") + '</span><span class="pill">' + s.lots.size + (s.lots.size === 1 ? " lot" : " lots") + '</span>' + (s.owe > 0.5 ? '<span class="pill bad">You owe ' + inr(s.owe) + '</span>' : '<span class="pill ok">Cleared</span>') + (s.wait > 0.5 ? '<span class="pill warn">Claim waiting ' + inr(s.wait) + '</span>' : "") + '<div class="bizbtn"><button type="button" class="small primary" data-sp="acct" data-t="' + esc(s.key) + '">Account</button><button type="button" class="small" data-sp="share" data-t="' + esc(s.key) + '">Share statement</button></div></div>').join("") : '<p class="hint">No supplier found. Try a name, phone, city or lot number.</p>');
 }
 function ledger(s){
   const rows = [];
-  s.os.forEach((o) => { const c = calc(o); if (c.sup > 0) rows.push({ d: o.orderDate || "", t: "Purchase", lot: lotsOf(o).join(", "), txt: "Purchase" + (lotsOf(o).length ? " · Lot " + lotsOf(o).join(", ") : "") + " · " + (o.items || []).map((i) => i.name).filter(Boolean).slice(0, 2).join(", "), priv: " · Order " + o.orderNo, amt: c.sup, kind: "pur" }); (o.supplierPayments || []).forEach((p) => { if (num(p.amount) > 0) rows.push({ d: p.date || o.orderDate || "", txt: "Paid · " + (p.mode || "Payment"), priv: "", amt: num(p.amount), kind: "pay" }); }); });
-  s.claims.filter((x) => live(x.e)).forEach((x) => rows.push({ d: x.e.date || "", txt: "Claim · " + (x.e.sup.lot ? "Lot " + x.e.sup.lot + " · " : "") + (WHYL[x.e.why] || "Credit") + (x.e.qty ? " " + x.e.qty : ""), priv: " · " + x.e.no + " · Order " + x.o.orderNo, amt: num(x.e.sup.claim), kind: "clm", st: x.e.sup.status, ref: x }));
-  rows.sort((a, b) => String(a.d).localeCompare(String(b.d)) || (a.kind === "pur" ? -1 : 1)); let bal = 0; rows.forEach((r) => { if (r.kind === "pur") bal += r.amt; else if (r.kind === "pay") bal -= r.amt; else if (r.st === "Adjusted in next payment") bal -= r.amt; r.bal = r2(bal); }); return rows;
+  s.os.forEach((o) => {
+    const c = calc(o), lt = lotsOf(o).join(", "), pn = (o.items || []).map((i) => i.name).filter(Boolean).slice(0, 2).join(", ");
+    if (c.sup > 0) rows.push({ d: o.orderDate || "", kind: "pur", lot: lt, prod: pn, txt: "Purchase" + (lt ? " \u00B7 Lot " + lt : "") + (pn ? " \u00B7 " + pn : ""), priv: " \u00B7 Order " + o.orderNo, amt: c.sup, ono: o.orderNo });
+    (o.supplierPayments || []).forEach((p) => { if (num(p.amount) > 0) rows.push({ d: p.date || o.orderDate || "", kind: "pay", lot: lt, prod: pn, txt: "Paid \u00B7 " + (p.mode || "Payment"), priv: " \u00B7 Order " + o.orderNo + (p.rcpt ? " \u00B7 " + p.rcpt : ""), amt: num(p.amount), ono: o.orderNo, rc: p.rcpt || "", mode: p.mode || "", our: p.acctName || "" }); });
+  });
+  s.claims.filter((x) => live(x.e)).forEach((x) => {
+    const e = x.e, sp = e.sup, lt = sp.lot || lotsOf(x.o).join(", "), pr = e.qty || (WHYL[e.why] || "Credit");
+    rows.push({ d: e.date || "", kind: "clm", lot: lt, prod: pr, txt: "Claim \u00B7 " + (sp.lot ? "Lot " + sp.lot + " \u00B7 " : "") + (WHYL[e.why] || "Credit") + (e.qty ? " " + e.qty : ""), priv: " \u00B7 " + e.no + " \u00B7 Order " + x.o.orderNo, amt: num(sp.claim), st: sp.status, ref: x, ono: x.o.orderNo });
+    if (sp.status === "Money received") rows.push({ d: sp.recDate || sp.statusDate || e.date || "", kind: "rcv", lot: lt, prod: pr, txt: "Refund received \u00B7 " + e.no + (sp.recMode ? " \u00B7 " + sp.recMode : ""), priv: " \u00B7 Order " + x.o.orderNo, amt: (sp.recAmt != null && sp.recAmt !== "") ? num(sp.recAmt) : num(sp.claim), st: "Money received", ref: x, ono: x.o.orderNo, mode: sp.recMode || "", our: sp.recAcctName || "", note: sp.recRef || "" });
+  });
+  const RK = { pur: 0, pay: 1, clm: 2, rcv: 3 };
+  rows.sort((a, b) => String(a.d).localeCompare(String(b.d)) || RK[a.kind] - RK[b.kind]);
+  let bal = 0; rows.forEach((r, i) => { if (r.kind === "pur") bal += r.amt; else if (r.kind === "pay") bal -= r.amt; else if (r.kind === "clm" && r.st === "Adjusted in next payment") bal -= r.amt; r.bal = r2(bal); r.i = i; r.moves = r.kind === "pur" || r.kind === "pay" || (r.kind === "clm" && r.st === "Adjusted in next payment"); });
+  return rows;
+}
+const SPF = [["all", "All"], ["pur", "Purchases"], ["pay", "Payments"], ["ce", "Credit entries"], ["ref", "Refunds received"]];
+function ledgerShown(rows){
+  const toks = String(SP.aq || "").toLowerCase().split(/\s+/).filter(Boolean);
+  return rows.filter((r) => (SP.af === "all" || (SP.af === "pur" && r.kind === "pur") || (SP.af === "pay" && r.kind === "pay") || (SP.af === "ce" && r.kind === "clm") || (SP.af === "ref" && r.kind === "rcv")) && (!toks.length || (() => { const hay = [r.txt, r.priv, r.lot, r.prod, r.ono, fd(r.d), r.d, r.st, r.rc].join(" ").toLowerCase(), ns = hay.replace(/\s+/g, ""); return toks.every((t) => hay.indexOf(t) >= 0 || ns.indexOf(t) >= 0); })()));
+}
+const kv = (a, b) => (b === "" || b == null) ? "" : '<div class="exr1" style="margin-top:.25rem"><span class="hint" style="margin:0">' + a + '</span><span style="text-align:right">' + b + '</span></div>';
+function sheetHtml(r){
+  const e = r.ref ? r.ref.e : null, sp = e ? e.sup : null;
+  return '<div class="ocard" style="cursor:default;border:2px solid #c9a227"><div class="exr1"><b>Line details</b><button type="button" class="small" data-sp="sheetx" style="margin:0;padding:.25rem .6rem">Close</button></div>' +
+    kv("Type", esc(r.txt)) + kv("Date", esc(fd(r.d))) + kv("Order", esc(r.ono || "")) + kv("Lot", esc(r.lot || "")) + kv("Product", esc(r.prod || "")) +
+    kv(r.kind === "pay" ? "Paid" : (r.kind === "rcv" ? "Refund received" : (r.kind === "clm" ? "Claim" : "Bought")), "<b>" + inr(r.amt) + "</b>") +
+    (r.moves ? kv("Balance after this line", inr(r.bal)) : kv("Balance", "No change")) +
+    (r.rc ? kv("Receipt", esc(r.rc)) : "") + (r.mode ? kv("Mode", esc(r.mode)) : "") + (r.our ? kv("Our account (private)", esc(r.our)) : "") +
+    (e ? kv("Credit entry", esc(e.no) + " \u00B7 " + esc(WHYL[e.why] || "Credit")) + kv("Claim status", esc(sp.status)) + kv("Credit given to customer", inr(e.credit)) : "") + (r.note ? kv("Reference", esc(r.note)) : "") +
+    '<div class="bizbtn"><button type="button" class="small primary" data-open="' + esc(r.ono || "") + '">Open order</button>' + (e ? '<button type="button" class="small" data-sp="ce" data-t="' + esc(r.ref.o.orderNo + "|" + e.id) + '">Open credit entry</button>' : "") + '</div></div>';
+}
+function rcFormHtml(){
+  const f = SP.rc; return '<div style="margin-top:.5rem;padding:.6rem;border:1.5px solid #0d6b33;border-radius:10px;background:#f3faf5"><b>Refund received from supplier</b>' +
+    '<label for="spRcAmt" style="margin-top:.4rem">Amount received (&#8377;)</label><input id="spRcAmt" type="text" inputmode="decimal" value="' + esc(f.amt) + '">' +
+    '<div class="two"><div><label for="spRcDate">Date</label><input id="spRcDate" type="date" value="' + esc(f.date) + '"></div><div><label for="spRcMode">Received by</label><select id="spRcMode">' + PAY_MODES.map((m) => '<option' + (m === f.mode ? " selected" : "") + '>' + m + '</option>').join("") + '</select></div></div>' +
+    '<label for="spRcAcct">Received in which of our accounts? <span class="hint">(optional)</span></label><select id="spRcAcct">' + window.acctOptsHtml(f.acct) + '</select>' +
+    '<label for="spRcRef">Reference / note <span class="hint">(optional)</span></label><input id="spRcRef" type="text" maxlength="80" value="' + esc(f.ref) + '">' +
+    (f.err ? '<p class="hint" style="color:#a82a1c;font-weight:600">' + esc(f.err) + '</p>' : "") +
+    '<div class="bizbtn"><button type="button" class="small primary" data-sp="rcsave">Save refund received</button><button type="button" class="small" data-sp="rccancel">Cancel</button></div></div>';
+}
+function acRow(r){
+  const claim = r.kind === "clm", rcv = r.kind === "rcv", key = claim ? r.ref.o.orderNo + "|" + r.ref.e.id : "";
+  const sign = r.kind === "pay" ? "-" : (r.kind === "pur" ? "+" : ""), col = (r.kind === "pay" || rcv) ? "#0d6b33" : "inherit";
+  const sty = claim ? ";background:#fbf4e6;border-left:4px solid #b7791f;padding-left:.6rem" : (rcv ? ";background:#eaf6ee;border-left:4px solid #0d6b33;padding-left:.6rem" : "");
+  const head = '<button type="button" data-sp="line" data-t="' + r.i + '" style="background:none;border:0;padding:0;margin:0;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;display:block"><div class="exr1"><span>' + (claim || rcv ? "<b>" + esc(r.txt) + "</b>" : esc(r.txt)) + '<div class="hint">' + esc(fd(r.d)) + esc(r.priv || "") + '</div></span><span style="text-align:right"><b style="color:' + col + '">' + sign + inr(r.amt) + '</b><div class="hint">' + (r.moves ? "Bal " + inr(r.bal) : "Balance unchanged") + '</div></span></div></button>';
+  let tail = "";
+  if (claim) {
+    tail = '<div class="dchips" style="margin:.4rem 0 0">' + CST.map((t) => '<button type="button" data-sp="cst" data-t="' + esc(key + "|" + t) + '" class="' + (r.st === t ? "on" : "") + '" style="padding:.25rem .6rem;font-size:.78rem">' + (t === "Adjusted in next payment" ? "Adjusted" : t) + '</button>').join("") + '</div>';
+    if (SP.rc && SP.rc.k === key) tail += rcFormHtml();
+  }
+  return '<div class="ocard" style="cursor:default' + sty + '">' + head + tail + '</div>';
 }
 function acctHtml(key){
-  const s = suppliers().find((x) => x.key === key); if (!s) return '<p class="hint">Supplier not found.</p>'; const rows = ledger(s);
+  const s = suppliers().find((x) => x.key === key); if (!s) return '<p class="hint">Supplier not found.</p>'; const all = ledger(s), rows = ledgerShown(all);
   const row = (a, b, cls) => '<div class="exr1" style="margin-top:.3rem"><span>' + a + '</span><span' + (cls ? ' style="color:' + cls + '"' : "") + '>' + b + '</span></div>';
-  return '<button type="button" class="small" data-sp="list" style="margin-top:0">&lsaquo; All suppliers</button><h2 style="margin:.5rem 0 .1rem">' + esc(s.name) + '</h2><div class="hint">' + esc([s.phone ? prettyPhone(s.phone) : "", s.city, s.gstin].filter(Boolean).join(" · ")) + (s.lots.size ? " · Lots " + esc(Array.from(s.lots).join(", ")) : "") + '</div>' +
-    '<div class="ocard" style="cursor:default">' + row("Total bought", inr(s.bought)) + row("Paid", inr(s.paid)) + (s.adj ? row("Claims adjusted in payment", "-" + inr(s.adj)) : "") + row("<b>You owe</b>", "<b>" + inr(s.owe) + "</b>", "#a82a1c") + (s.wait > 0.5 ? row("Claims waiting (supplier owes you)", inr(s.wait), "#b7791f") : "") + (s.got > 0.5 ? row("Claims money received", inr(s.got), "#0d6b33") : "") + '</div>' +
+  const sheet = (SP.sheet >= 0 && all[SP.sheet]) ? sheetHtml(all[SP.sheet]) : "";
+  return '<button type="button" class="small" data-sp="list" style="margin-top:0">&lsaquo; All suppliers</button><h2 style="margin:.5rem 0 .1rem">' + esc(s.name) + '</h2><div class="hint">' + esc([s.phone ? prettyPhone(s.phone) : "", s.city, s.gstin].filter(Boolean).join(" \u00B7 ")) + (s.lots.size ? " \u00B7 Lots " + esc(Array.from(s.lots).join(", ")) : "") + '</div>' +
+    '<div class="ocard" style="cursor:default">' + row("Total bought", inr(s.bought)) + row("Paid", inr(s.paid)) + (s.adj ? row("Claims adjusted in payment", "-" + inr(s.adj)) : "") + row("<b>You owe</b>", "<b>" + inr(s.owe) + "</b>", "#a82a1c") + (s.wait > 0.5 ? row("Claims waiting (supplier owes you)", inr(s.wait), "#b7791f") : "") + (s.got > 0.5 ? row("Refunds received from supplier", inr(s.got), "#0d6b33") : "") + '</div>' +
     '<button type="button" class="small primary" data-sp="share" data-t="' + esc(s.key) + '" style="width:100%">Share statement on WhatsApp</button>' + (SP.msg ? '<p class="hint" style="font-weight:600;color:#0d6b33">' + esc(SP.msg) + '</p>' : "") +
-    '<h3 style="margin:1rem 0 .2rem">Account, date wise</h3>' + (rows.length ? rows.map((r) => r.kind !== "clm" ? '<div class="ocard" style="cursor:default"><div class="exr1"><span>' + esc(r.txt) + '<div class="hint">' + esc(fd(r.d)) + esc(r.priv || "") + '</div></span><span style="text-align:right"><b style="color:' + (r.kind === "pay" ? "#0d6b33" : "inherit") + '">' + (r.kind === "pay" ? "-" : "+") + inr(r.amt) + '</b><div class="hint">Bal ' + inr(r.bal) + '</div></span></div></div>' :
-      '<div class="ocard" style="cursor:default;background:#fbf4e6;border-left:4px solid #b7791f;padding-left:.6rem"><div class="exr1"><span><b>' + esc(r.txt) + '</b><div class="hint">' + esc(fd(r.d)) + esc(r.priv) + ' &middot; from a credit entry</div></span><span style="text-align:right"><b>' + inr(r.amt) + '</b><div class="hint">Bal ' + inr(r.bal) + '</div></span></div><div class="dchips" style="margin:.4rem 0 0">' + CST.map((t) => '<button type="button" data-sp="cst" data-t="' + esc(r.ref.o.orderNo + "|" + r.ref.e.id + "|" + t) + '" class="' + (r.st === t ? "on" : "") + '" style="padding:.25rem .6rem;font-size:.78rem">' + (t === "Adjusted in next payment" ? "Adjusted" : t) + '</button>').join("") + '</div></div>').join("") : '<p class="hint">No entries yet.</p>') +
-    '<div class="ocard" style="cursor:default"><b>How claims work</b><p class="hint" style="margin:.2rem 0">Every credit entry puts a claim line here, even if you are not asking the supplier for money (then it shows "Not claimed"). <b>Waiting</b> means the supplier owes you. <b>Adjusted</b> lowers what you owe on your next payment. <b>Money received</b> means the supplier paid you back. <b>Rejected</b> and <b>Not claimed</b> stay your loss. Customer names are never shown to suppliers.</p></div>';
+    '<h3 style="margin:1rem 0 .2rem">Account, date wise</h3><input id="spAq" type="search" autocomplete="off" placeholder="Search this account: lot, order, product, date" value="' + esc(SP.aq) + '">' +
+    '<div class="dchips">' + SPF.map((c) => '<button type="button" data-sp="af" data-t="' + c[0] + '" class="' + (SP.af === c[0] ? "on" : "") + '">' + c[1] + '</button>').join("") + '</div>' + xBoxHtml("acct") + sheet +
+    (rows.length ? (rows.length !== all.length ? '<p class="hint">' + rows.length + ' of ' + all.length + ' lines shown.</p>' : "") + rows.map(acRow).join("") + '<p class="hint">Tap any line to see its details.</p>' : '<p class="hint">' + (all.length ? "No line matches that." : "No entries yet.") + '</p>') +
+    '<div class="ocard" style="cursor:default"><b>How claims work</b><p class="hint" style="margin:.2rem 0">Every credit entry puts a claim line here, even if you are not asking the supplier for money (then it shows "Not claimed"). <b>Waiting</b> means the supplier owes you. <b>Adjusted</b> lowers what you owe on your next payment. <b>Money received</b> means the supplier paid you back: tap it to note the amount, date and which of your accounts it came into. That refund shows as its own green line and does not change what you owe. <b>Rejected</b> and <b>Not claimed</b> stay your loss. Customer names are never shown to suppliers.</p></div>';
 }
 function stmtText(s){
   const rows = ledger(s), L2 = ["*Statement - " + s.name + "*", "AK Brands Marketing© · up to " + fd(todayISO()), ""];
-  rows.forEach((r) => { L2.push(fd(r.d) + "  " + r.txt.replace(/ · /g, " - ") + "  " + (r.kind === "pay" ? "-" : (r.kind === "clm" ? "" : "+")) + inr(r.amt) + (r.kind === "clm" ? " (" + (r.st === "Adjusted in next payment" ? "to adjust in payment" : r.st) + ")" : "")); });
+  rows.forEach((r) => { if (r.kind === "rcv") { L2.push(fd(r.d) + "  Refund received" + (r.mode ? " - " + r.mode : "") + "  " + inr(r.amt)); return; } L2.push(fd(r.d) + "  " + r.txt.replace(/ · /g, " - ") + "  " + (r.kind === "pay" ? "-" : (r.kind === "clm" ? "" : "+")) + inr(r.amt) + (r.kind === "clm" ? " (" + (r.st === "Adjusted in next payment" ? "to adjust in payment" : r.st) + ")" : "")); });
   L2.push("", "Bought: " + inr(s.bought), "Paid: " + inr(s.paid)); if (s.adj) L2.push("Claims adjusted: -" + inr(s.adj)); L2.push("*Balance payable: " + inr(Math.max(0, s.owe)) + "*"); if (s.wait > 0.5) L2.push("Claims pending with you: " + inr(s.wait)); return L2.join("\n");
 }
 async function shareStmt(key){
@@ -4988,14 +5042,87 @@ async function shareStmt(key){
   try { if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text); } catch (e) {}
   window.open("https://wa.me/" + (ph.length >= 10 ? (ph.length === 10 ? "91" + ph : ph) : "") + "?text=" + encodeURIComponent(text), "_blank"); SP.msg = "Statement opened in WhatsApp (and copied). Customer names are not in it."; spDraw();
 }
-async function setClaim(orderNo, id, st){
+async function setClaim(orderNo, id, st, ex){
   const o = orders.find((x) => x.orderNo === orderNo); if (!o) return; const e = (o.credits || []).find((x) => x.id === id); if (!e || !e.sup) return;
-  try { await putCredits(o, (o.credits || []).map((x) => x.id === id ? Object.assign({}, x, { sup: Object.assign({}, x.sup, { status: st, statusDate: todayISO() }) }) : x)); SP.msg = e.no + " is now: " + st + "."; }
+  try {
+    await putCredits(o, (o.credits || []).map((x) => { if (x.id !== id) return x; const sp = Object.assign({}, x.sup, { status: st, statusDate: todayISO() }); ["recAmt", "recDate", "recMode", "recAcct", "recAcctName", "recRef"].forEach((k2) => { delete sp[k2]; }); if (st === "Money received" && ex) Object.assign(sp, ex); return Object.assign({}, x, { sup: sp }); }));
+    SP.msg = e.no + " is now: " + st + (st === "Money received" && ex ? " (" + inr(ex.recAmt) + ")" : "") + ".";
+  }
   catch (err) { console.error(err); SP.msg = "That did not save. " + (err instanceof UserError ? err.message : saveWhy(err)); }
   try { renderTiles(); } catch (x) {} spDraw();
 }
+/* ---------- credit entry details ---------- */
+function ceDetail(t, back){ C = Object.assign(blank(), { view: "detail", det: t, back: back || "list" }); draw(); window.scrollTo(0, 0); }
+function detHtml(){
+  const p = String(C.det || "").split("|"), o = orders.find((x) => x.orderNo === p[0]), e = o && (o.credits || []).find((x) => x.id === p[1]);
+  const back = '<button type="button" class="small" data-ce="detback" style="margin-top:0">&lsaquo; ' + (C.back === "sp" ? "Supplier account" : "Credit entries") + '</button>';
+  if (!e) return back + '<p class="hint">That credit entry was not found.</p>';
+  const s = e.sup || {}, l = lossOf(e), ap = (e.applied || []);
+  return back + '<h2 style="margin:.5rem 0 .2rem">' + esc(e.no) + (e.cancelled ? ' <span class="pill">Cancelled</span>' : "") + '</h2><div class="ocard" style="cursor:default">' +
+    kv("Date", esc(fd(e.date))) + kv("Order", esc(o.orderNo)) + kv("Customer", esc(nameOf(o))) + kv("Lot", esc(s.lot || lotsOf(o).join(", "))) + kv("Reason", esc(WHYL[e.why] || "Credit") + (e.qty ? " \u00B7 " + esc(e.qty) : "")) + kv("Credit given", "<b>" + inr(e.credit) + "</b>") + (num(e.stock) > 0 ? kv("Goods back in stock (value)", inr(e.stock)) : "") + (e.note ? kv("Note", esc(e.note)) : "") + '</div>' +
+    '<div class="ocard" style="cursor:default"><b>Customer side</b>' + (num(e.refunded) ? kv("Returned to customer", inr(e.refunded) + (e.mode ? " \u00B7 " + esc(e.mode) : "")) + kv("Paid from our account (private)", esc(e.acctName || "Not noted")) : "") + (num(e.held) ? kv("Advance held", inr(e.held)) : "") + ap.map((y) => kv("Moved to order " + esc(y.to), inr(y.amount))).join("") + (!num(e.refunded) && !num(e.held) && !ap.length ? kv("What happened", "Customer balance reduced") : "") + '</div>' +
+    (s.name ? '<div class="ocard" style="cursor:default"><b>Supplier side</b>' + kv("Supplier", esc(s.name)) + kv("Claim", inr(s.claim)) + kv("Status", esc(s.status)) + (s.status === "Money received" ? kv("Refund received", inr((s.recAmt != null && s.recAmt !== "") ? s.recAmt : s.claim)) + kv("Received on", esc(fd(s.recDate || s.statusDate))) + (s.recMode ? kv("Received by", esc(s.recMode)) : "") + kv("Into our account (private)", esc(s.recAcctName || "Not noted")) + (s.recRef ? kv("Reference", esc(s.recRef)) : "") : "") + '</div>' : "") +
+    '<div class="ocard" style="cursor:default">' + kv("Loss to Profit and Loss", '<b style="color:#a82a1c">' + inr(l) + '</b>') + '</div>' +
+    '<div class="bizbtn"><button type="button" class="small primary" data-open="' + esc(o.orderNo) + '">Open order</button>' + (s.name ? '<button type="button" class="small" data-ce="detsup" data-t="' + esc(skey({ supplier: { name: s.name } })) + '">Open supplier account</button>' : "") + '</div>';
+}
+/* ---------- export (Excel, CSV, PDF) ---------- */
+let lastFile = null;
+function xBoxHtml(scope){
+  return '<div class="ocard" style="cursor:default"><b>Export</b><span class="hint"> what you see now (search and filter included)</span>' + (scope === "acct" ? '<label class="chk" style="margin-top:.3rem"><input type="checkbox" id="spXo"' + (SP.xo ? " checked" : "") + '> Include order numbers (untick before sending the file to the supplier)</label>' : "") +
+    '<div class="bizbtn"><button type="button" class="small primary" data-x="xlsx" data-t="' + scope + '">Excel</button><button type="button" class="small" data-x="csv" data-t="' + scope + '">CSV</button><button type="button" class="small" data-x="pdf" data-t="' + scope + '">PDF</button></div><p class="hint" id="xMsg" style="margin:.3rem 0;font-weight:600"></p><button type="button" class="small hidden" id="xShare" data-x="share">Share this file</button></div>';
+}
+function supF(){
+  const toks = SP.q.toLowerCase().split(/\s+/).filter(Boolean);
+  return suppliers().filter((s) => { const hay = [s.name, s.phone, s.city, s.gstin, Array.from(s.lots).join(" "), s.os.map((o) => o.orderNo).join(" ")].join(" ").toLowerCase(), ns = hay.replace(/\s+/g, ""); return toks.every((t) => hay.indexOf(t) >= 0 || ns.indexOf(t) >= 0) && (SP.f === "all" || (SP.f === "owe" && s.owe > 0.5) || (SP.f === "clm" && s.wait > 0.5) || (SP.f === "clr" && s.owe <= 0.5)); }).sort((a, b) => b.owe - a.owe || a.name.localeCompare(b.name));
+}
+function ceAll(){ return entries().sort((a, b) => String(b.e.date).localeCompare(String(a.e.date)) || String(b.e.no).localeCompare(String(a.e.no))); }
+function ceF(){
+  const toks = C.q.toLowerCase().split(/\s+/).filter(Boolean);
+  return ceAll().filter((x) => { const hay = [x.e.no, x.o.orderNo, nameOf(x.o), lotsOf(x.o).join(" "), WHYL[x.e.why] || "", (x.e.sup || {}).name].join(" ").toLowerCase(); return toks.every((t) => hay.indexOf(t) >= 0); });
+}
+function xTable(scope){
+  if (scope === "acct") {
+    const s = suppliers().find((x) => x.key === SP.open); if (!s) return null; const rows = ledgerShown(ledger(s)), xo = SP.xo !== false;
+    const head = ["Date", "Type"].concat(xo ? ["Order"] : []).concat(["Lot", "Product", "Bought", "Paid", "Claim", "Refund received", "Balance", "Status"]), kinds = ["date", "text"].concat(xo ? ["text"] : []).concat(["text", "text", "money", "money", "money", "money", "money", "text"]), widths = [11, 18].concat(xo ? [13] : []).concat([14, 24, 12, 12, 12, 13, 13, 16]);
+    const body = rows.map((r) => { const a = [r.d, r.kind === "pur" ? "Purchase" : (r.kind === "pay" ? "Payment" : (r.kind === "clm" ? "Credit entry claim" : "Refund received"))]; if (xo) a.push(r.ono || ""); a.push(r.lot || "", r.prod || "", r.kind === "pur" ? r.amt : "", r.kind === "pay" ? r.amt : "", r.kind === "clm" ? r.amt : "", r.kind === "rcv" ? r.amt : "", r.moves ? r.bal : "", (r.kind === "clm" || r.kind === "rcv") ? (r.st || "") : (r.mode || "")); return a; });
+    const n0 = xo ? 5 : 4;
+    return { t: repTable("Supplier account", head, kinds, body, widths, [n0, n0 + 1, n0 + 2, n0 + 3]), title: "Supplier account - " + s.name, base: "AK-supplier-" + s.name.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) };
+  }
+  if (scope === "sup") {
+    const f = supF(); return { t: repTable("Suppliers", ["Supplier", "Phone", "City", "GST number", "Orders", "Lots", "Bought", "Paid", "Claims adjusted", "You owe", "Claims waiting", "Refunds received"], ["text", "text", "text", "text", "int", "int", "money", "money", "money", "money", "money", "money"], f.map((s) => [s.name, s.phone ? prettyPhone(s.phone) : "", s.city || "", s.gstin || "", s.os.length, s.lots.size, s.bought, s.paid, s.adj, Math.max(0, s.owe), s.wait, s.got]), [22, 14, 14, 16, 8, 8, 13, 13, 13, 13, 13, 13], [4, 5, 6, 7, 8, 9, 10, 11]), title: "Suppliers", base: "AK-suppliers" };
+  }
+  const f = ceF(); return { t: repTable("Credit entries", ["Entry", "Date", "Order", "Customer", "Lot", "Reason", "Detail", "Credit", "Returned to customer", "Paid from our account", "Advance held", "Moved to other orders", "Supplier", "Claim", "Claim status", "Refund received", "Loss", "Status", "Note"], ["text", "date", "text", "text", "text", "text", "text", "money", "money", "text", "money", "money", "text", "money", "text", "money", "money", "text", "text"],
+    f.map((x) => { const e = x.e, s = e.sup || {}; return [e.no, e.date, x.o.orderNo, nameOf(x.o), s.lot || lotsOf(x.o).join(", "), WHYL[e.why] || "Credit", e.qty || "", num(e.credit), num(e.refunded) || "", e.acctName || "", num(e.held) || "", (e.applied || []).reduce((a, y) => a + num(y.amount), 0) || "", s.name || "", s.name ? num(s.claim) : "", s.name ? s.status : "", s.status === "Money received" ? ((s.recAmt != null && s.recAmt !== "") ? num(s.recAmt) : num(s.claim)) : "", lossOf(e), e.cancelled ? "Cancelled" : "Live", e.note || ""]; }),
+    [10, 11, 13, 20, 12, 16, 22, 11, 11, 24, 11, 11, 18, 11, 14, 11, 11, 10, 24], [7, 8, 10, 11, 13, 15, 16]), title: "Credit entries", base: "AK-credit-entries", pdf: [0, 1, 2, 3, 5, 7, 8, 12, 14, 16, 17] };
+}
+function xRun(fmt, scope){
+  const say = (s) => { const m = $("xMsg"); if (m) m.textContent = s; };
+  try {
+    const X = xTable(scope); if (!X) return; const T = X.t; if (!T.rows.length) { say("There is nothing to export here."); return; }
+    const tag = X.base + "-" + todayISO(); let bytes, name, mime = fmt === "csv" ? "text/csv" : REP_MIME[fmt];
+    if (fmt === "xlsx") { bytes = repXlsx([T]); name = tag + ".xlsx"; }
+    else if (fmt === "csv") { const q = (v) => { const z = String(v == null ? "" : v); return /[",\n\r]/.test(z) ? '"' + z.replace(/"/g, '""') + '"' : z; }; bytes = new TextEncoder().encode("\uFEFF" + [T.head].concat(T.rows).map((r) => r.map(q).join(",")).join("\r\n") + "\r\n"); name = tag + ".csv"; }
+    else {
+      const idx = X.pdf || T.head.map((h, i) => i), fk = (kd) => (kd === "money" ? repMoney : (kd === "int" ? (v) => (v == null ? "" : String(v)) : (kd === "date" ? (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? fmtDate(v) : String(v || "")) : (v) => (v == null ? "" : String(v)))));
+      const sec = { title: T.name, head: idx.map((i) => T.head[i]), rows: T.rows.map((r) => idx.map((i) => r[i])), total: T.total ? idx.map((i) => T.total[i]) : null, widths: idx.map((i) => T.widths[i]), align: idx.map((i) => (T.kinds[i] === "money" || T.kinds[i] === "int" ? "r" : "l")), fmt: idx.map((i) => fk(T.kinds[i])) };
+      bytes = repPdf({ title: X.title, subtitle: "AK Brands Marketing  |  Generated " + fmtDate(todayISO()), sections: [sec], footer: X.title }); name = tag + ".pdf";
+    }
+    const blob = new Blob([bytes], { type: mime }); lastFile = new File([blob], name, { type: mime });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    say("Saved: " + name + " (look in your Downloads)."); const sh = $("xShare"); if (sh && navigator.canShare && navigator.canShare({ files: [lastFile] })) sh.classList.remove("hidden");
+  } catch (e) { console.error(e); say("That did not work. Please try again."); }
+}
+async function xShare(){ const say = (s) => { const m = $("xMsg"); if (m) m.textContent = s; }; try { if (lastFile && navigator.share) await navigator.share({ files: [lastFile], title: lastFile.name }); } catch (e) { if (!(e && e.name === "AbortError")) say("Sharing did not work here. Use the saved file instead."); } }
+document.addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("[data-x]"); if (!b) return; const a = b.getAttribute("data-x"); if (a === "share") xShare(); else xRun(a, b.getAttribute("data-t") || ""); });
+
+async function rcSave(){
+  const f = SP.rc; if (!f) return; const p = f.k.split("|"), amt = num(String(f.amt).replace(/,/g, ""));
+  if (!(amt > 0)) { f.err = "Type the amount you received."; spDraw(); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date || "")) { f.err = "Choose the date."; spDraw(); return; }
+  SP.rc = null; await setClaim(p[0], p[1], "Money received", { recAmt: r2(amt), recDate: f.date, recMode: f.mode || "", recAcct: f.acct || "", recAcctName: f.acct ? window.acctLabel(f.acct) : "", recRef: String(f.ref || "").trim() });
+}
 function spDraw(){ const b = $("detailBody"); if (!b) return; b.innerHTML = '<div id="spRoot">' + (SP.open ? acctHtml(SP.open) : spList()) + '</div>'; }
-function spOpen(){ SP = { q: "", f: "all", open: "", msg: "" }; spDraw(); }
+function spOpen(){ SP = spBlank(); spDraw(); }
 window.spOpen = spOpen; window.ceOpen = ceOpen; window.ceLossOpen = lossOpen;
 
 /* ---------- events ---------- */
@@ -5005,7 +5132,17 @@ document.addEventListener("click", (e) => {
   if (b.hasAttribute("data-cel")) { if (!$("detailBody")) return; L.period = b.getAttribute("data-t"); lossOpen(); return; }
   if (b.hasAttribute("data-sp")) {
     if (!$("spRoot")) return; const a = b.getAttribute("data-sp"), t = b.getAttribute("data-t") || "";
-    if (a === "flt") { SP.f = t; spDraw(); } else if (a === "acct") { SP.open = t; SP.msg = ""; spDraw(); window.scrollTo(0, 0); } else if (a === "list") { SP.open = ""; SP.msg = ""; spDraw(); window.scrollTo(0, 0); } else if (a === "share") shareStmt(t); else if (a === "cst") { const p = t.split("|"); setClaim(p[0], p[1], p[2]); }
+    if (a === "flt") { SP.f = t; spDraw(); }
+    else if (a === "acct") { Object.assign(SP, { open: t, msg: "", aq: "", af: "all", sheet: -1, rc: null }); spDraw(); window.scrollTo(0, 0); }
+    else if (a === "list") { Object.assign(SP, { open: "", msg: "", sheet: -1, rc: null }); spDraw(); window.scrollTo(0, 0); }
+    else if (a === "share") shareStmt(t);
+    else if (a === "af") { SP.af = t; SP.sheet = -1; spDraw(); }
+    else if (a === "line") { SP.sheet = Number(t); spDraw(); const x = document.querySelector('[data-sp="sheetx"]'); if (x) x.scrollIntoView({ block: "center" }); }
+    else if (a === "sheetx") { SP.sheet = -1; spDraw(); }
+    else if (a === "ce") ceDetail(t, "sp");
+    else if (a === "cst") { const p = t.split("|"); if (p[2] === "Money received") { const oo = orders.find((x) => x.orderNo === p[0]), ee = oo && (oo.credits || []).find((x) => x.id === p[1]), s2 = (ee && ee.sup) || {}; SP.rc = { k: p[0] + "|" + p[1], amt: String((s2.recAmt != null && s2.recAmt !== "") ? s2.recAmt : (s2.claim || "")), date: s2.recDate || todayISO(), mode: s2.recMode || "UPI", acct: s2.recAcct || "", ref: s2.recRef || "", err: "" }; spDraw(); } else { SP.rc = null; setClaim(p[0], p[1], p[2]); } }
+    else if (a === "rccancel") { SP.rc = null; spDraw(); }
+    else if (a === "rcsave") rcSave();
     return;
   }
   if (!$("ceRoot")) return; const a = b.getAttribute("data-ce"), t = b.getAttribute("data-t") || "";
@@ -5018,6 +5155,9 @@ document.addEventListener("click", (e) => {
   else if (a === "save") save();
   else if (a === "cancel1") { C.cancel = t; draw(); } else if (a === "cancel0") { C.cancel = ""; draw(); } else if (a === "cancel2") { const p = t.split("|"); cancelEntry(p[0], p[1]); }
   else if (a === "useadv") { const p = t.split("|"); useAdvance(p[0], p[1]); }
+  else if (a === "det") ceDetail(t, "list");
+  else if (a === "detback") { if (C.back === "sp") spDraw(); else { C = blank(); draw(); } window.scrollTo(0, 0); }
+  else if (a === "detsup") { SP = Object.assign(spBlank(), { open: t }); spDraw(); window.scrollTo(0, 0); }
 });
 document.addEventListener("input", (e) => {
   const t = e.target; if (!t || !t.id) return;
@@ -5025,6 +5165,9 @@ document.addEventListener("input", (e) => {
   if (t.id === "ceOq") keep(() => { C.oq = t.value; draw(); });
   else if (t.id === "ceQ") keep(() => { C.q = t.value; draw(); });
   else if (t.id === "spQ") keep(() => { SP.q = t.value; spDraw(); });
+  else if (t.id === "spAq") keep(() => { SP.aq = t.value; SP.sheet = -1; spDraw(); });
+  else if (t.id === "spRcAmt" && SP.rc) SP.rc.amt = t.value;
+  else if (t.id === "spRcRef" && SP.rc) SP.rc.ref = t.value;
   else if ($("ceRoot") && t.id === "ceQty") keep(() => { C.qty = t.value; C.err = ""; draw(); });
   else if ($("ceRoot") && t.id === "ceAmt") keep(() => { C.amt = t.value; C.err = ""; draw(); });
   else if ($("ceRoot") && t.id === "ceClaim") keep(() => { C.claim = t.value; C.claimTouched = true; draw(); });
@@ -5033,6 +5176,8 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", (e) => {
   const t = e.target; if (!t || !t.id) return;
   if (t.id === "cl_from" || t.id === "cl_to") { L.from = String(($("cl_from") || {}).value || ""); L.to = String(($("cl_to") || {}).value || ""); lossOpen(); return; }
+  if (t.id === "spXo") { SP.xo = t.checked; return; }
+  if (SP.rc && /^spRc/.test(t.id)) { if (t.id === "spRcDate") SP.rc.date = t.value; else if (t.id === "spRcMode") SP.rc.mode = t.value; else if (t.id === "spRcAcct") SP.rc.acct = t.value; return; }
   if (!$("ceRoot")) return;
   if (t.id === "ceLi") { C.li = Number(t.value) || 0; C.claimTouched = false; draw(); }
   else if (t.id === "ceDate") C.date = t.value;
@@ -5073,6 +5218,7 @@ function lines(r){
     (o.payments || []).forEach((p) => { if (num(p.amount) > 0 && String(p.date || "") >= r.from && String(p.date || "") <= r.to) L.push({ side: "in", acct: p.acct || "", name: p.acctName || "", amt: num(p.amount), date: p.date || "", mode: p.mode || "", who, ord: o.orderNo }); });
     (o.supplierPayments || []).forEach((p) => { if (num(p.amount) > 0 && String(p.date || "") >= r.from && String(p.date || "") <= r.to) L.push({ side: "out", acct: p.acct || "", name: p.acctName || "", amt: num(p.amount), date: p.date || "", mode: p.mode || "", who: sup, ord: o.orderNo }); });
     (o.credits || []).forEach((e) => { if (e && !e.cancelled && num(e.refunded) > 0 && String(e.date || "") >= r.from && String(e.date || "") <= r.to) L.push({ side: "out", acct: e.acct || "", name: e.acctName || "", amt: num(e.refunded), date: e.date || "", mode: e.mode || "", who: who + " (refund " + e.no + ")", ord: o.orderNo }); });
+    (o.credits || []).forEach((e) => { const sp = e && e.sup; if (e && !e.cancelled && sp && sp.status === "Money received") { const d = sp.recDate || sp.statusDate || e.date || "", am = (sp.recAmt != null && sp.recAmt !== "") ? num(sp.recAmt) : num(sp.claim); if (am > 0 && d >= r.from && d <= r.to) L.push({ side: "in", acct: sp.recAcct || "", name: sp.recAcctName || "", amt: am, date: d, mode: sp.recMode || "", who: sup + " (supplier refund " + e.no + ")", ord: o.orderNo }); } });
   });
   return L;
 }
@@ -5085,7 +5231,7 @@ function html(){
   let h = '<h2 style="margin-top:0">Accounts</h2><p class="hint">Which of your own accounts every payment went through. Private to you. Customers and suppliers never see this.</p><div class="dchips">' + REP_PERIODS.map((p) => '<button type="button" data-ac="period" data-t="' + p[0] + '" class="' + (T.period === p[0] ? "on" : "") + '">' + p[1] + '</button>').join("") + '</div>' +
     (T.period === "custom" ? '<div class="ocard" style="cursor:default;margin:.3rem 0"><label for="ac_from">From</label><input id="ac_from" type="date" value="' + esc(T.from) + '"><label for="ac_to">To</label><input id="ac_to" type="date" value="' + esc(T.to) + '"></div>' : "") +
     '<p class="hint">' + esc(r.label) + '</p>';
-  h += gs.length ? gs.map((g) => '<div class="ocard" style="cursor:default"><div class="exr1"><b>' + esc(g.name) + '</b><button type="button" class="small" style="margin:0;padding:.3rem .7rem" data-ac="open" data-t="' + esc(g.k) + '">' + (T.open === g.k ? "Hide" : "See payments") + '</button></div><div class="exr1" style="margin-top:.3rem"><span>Received from customers</span><span style="color:#0d6b33"><b>' + money(g.inn) + '</b></span></div><div class="exr1"><span>Paid to suppliers and refunds</span><span style="color:#a82a1c"><b>' + money(g.out) + '</b></span></div><div class="exr1"><span><b>Net movement</b></span><span><b>' + money(g.inn - g.out) + '</b></span></div>' +
+  h += gs.length ? gs.map((g) => '<div class="ocard" style="cursor:default"><div class="exr1"><b>' + esc(g.name) + '</b><button type="button" class="small" style="margin:0;padding:.3rem .7rem" data-ac="open" data-t="' + esc(g.k) + '">' + (T.open === g.k ? "Hide" : "See payments") + '</button></div><div class="exr1" style="margin-top:.3rem"><span>Money received (customers and supplier refunds)</span><span style="color:#0d6b33"><b>' + money(g.inn) + '</b></span></div><div class="exr1"><span>Money paid (suppliers and customer refunds)</span><span style="color:#a82a1c"><b>' + money(g.out) + '</b></span></div><div class="exr1"><span><b>Net movement</b></span><span><b>' + money(g.inn - g.out) + '</b></span></div>' +
     (T.open === g.k ? '<div style="margin-top:.5rem">' + g.items.sort((a, b) => String(b.date).localeCompare(String(a.date))).map((x) => '<div class="exr1" style="margin-top:.3rem"><span>' + esc(fd(x.date)) + " · " + esc(x.who) + '<div class="hint" style="margin:0">Order ' + esc(x.ord) + " · " + esc(x.mode) + '</div></span><span style="color:' + (x.side === "in" ? "#0d6b33" : "#a82a1c") + '">' + (x.side === "in" ? "+" : "-") + money(x.amt) + '</span></div>').join("") + '</div>' : "") + '</div>').join("") : '<p class="hint">No payments in this period.</p>';
   h += '<h3 style="margin:1.2rem 0 .2rem">My accounts</h3><p class="hint">Add each account once. Never type account numbers, only a name to recognise it. Closed accounts stay on old payments.</p>' + (T.msg ? '<p class="hint" style="font-weight:600;color:#0d6b33">' + esc(T.msg) + '</p>' : "") + (T.err ? '<p class="hint" style="font-weight:600;color:#a82a1c">' + esc(T.err) + '</p>' : "");
   h += A.list.length ? A.list.map((a) => (T.edit === a.id ? form(a) : '<div class="ocard" style="cursor:default' + (a.off ? ";opacity:.6" : "") + '"><div class="exr1"><b>' + esc(lbl(a)) + '</b>' + (a.off ? '<span class="pill">Closed</span>' : "") + '</div><div class="bizbtn"><button type="button" class="small" data-ac="edit" data-t="' + esc(a.id) + '">Edit</button><button type="button" class="small" data-ac="' + (a.off ? "on" : "off") + '" data-t="' + esc(a.id) + '">' + (a.off ? "Use again" : "Close account") + '</button></div></div>')).join("") : '<p class="hint">No accounts yet. Add your first one below.</p>';
@@ -5118,6 +5264,43 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("change", (e) => { const t = e.target; if (t && (t.id === "ac_from" || t.id === "ac_to") && $("acRoot")) { T.from = String(($("ac_from") || {}).value || ""); T.to = String(($("ac_to") || {}).value || ""); draw(); } });
 })();
 
+
+/* ---------- credit entries, refunds and claims shown inside an order ---------- */
+(function(){
+const fd = (s) => { try { return fmtDate(s); } catch (e) { return s || "-"; } };
+const WHYL = { short: "Shortage received", dmg: "Damaged stock", ret: "Full return", oth: "Other" };
+const k = (a, b) => (b === "" || b == null) ? "" : '<div class="exr1" style="margin-top:.2rem"><span class="hint" style="margin:0">' + a + '</span><span style="text-align:right">' + b + '</span></div>';
+const recAmt = (s) => ((s.recAmt != null && s.recAmt !== "") ? num(s.recAmt) : num(s.claim));
+function creditsOf(){ return ((typeof state !== "undefined" && state && state.credits) || []).filter(Boolean); }
+function blockHtml(list){
+  return '<div style="margin-top:.8rem"><b>Credit entries on this order</b><span class="hint"> Locked here. Change or cancel only from Credit entries.</span>' + list.map((e) => {
+    const s = e.sup || {}, ap = e.applied || [];
+    return '<details class="ocard" style="cursor:default;border-left:4px solid ' + (e.cancelled ? "#999" : "#b7791f") + (e.cancelled ? ";opacity:.6" : "") + '"><summary><b>' + esc(e.no) + '</b> &middot; ' + esc(fd(e.date)) + ' &middot; ' + esc(e.whyLabel || WHYL[e.why] || "Credit") + (e.qty ? " " + esc(e.qty) : "") + (e.cancelled ? ' <span class="pill">Cancelled</span>' : "") + ' <b style="float:right;color:#a82a1c">-' + inr(e.credit) + '</b></summary>' +
+      k("Credit given", inr(e.credit)) + (num(e.refunded) ? k("Returned to customer", inr(e.refunded) + (e.mode ? " \u00B7 " + esc(e.mode) : "")) + k("Paid from our account", esc(e.acctName || "Not noted")) : "") + (num(e.held) ? k("Advance held", inr(e.held)) : "") + ap.map((y) => k("Moved to order " + esc(y.to), inr(y.amount))).join("") + (num(e.stock) > 0 ? k("Goods back in stock (value)", inr(e.stock)) : "") +
+      (s.name ? k("Supplier", esc(s.name)) + k("Claim", inr(s.claim) + " \u00B7 " + esc(s.status)) + (s.status === "Money received" ? k("Refund received", inr(recAmt(s)) + " on " + esc(fd(s.recDate || s.statusDate))) + k("Into our account", esc(s.recAcctName || "Not noted")) : "") : "") + (e.note ? k("Note", esc(e.note)) : "") + '</details>';
+  }).join("") + '</div>';
+}
+function refundLines(list){
+  const L = []; list.filter((e) => !e.cancelled).forEach((e) => {
+    if (num(e.refunded) > 0) L.push('<div class="ocard" style="cursor:default;border-left:4px solid #a82a1c"><div class="exr1"><b>Returned to customer</b><b style="color:#a82a1c">-' + inr(e.refunded) + '</b></div><div class="hint">' + esc(fd(e.date)) + (e.mode ? " \u00B7 " + esc(e.mode) : "") + ' \u00B7 Paid from: ' + esc(e.acctName || "account not noted") + ' \u00B7 ' + esc(e.no) + '</div><div class="hint">Locked. Made by credit entry ' + esc(e.no) + '. It is already counted in the balance.</div></div>');
+    (e.applied || []).forEach((y) => L.push('<div class="ocard" style="cursor:default;border-left:4px solid #a82a1c"><div class="exr1"><b>Moved to order ' + esc(y.to) + '</b><b style="color:#a82a1c">-' + inr(y.amount) + '</b></div><div class="hint">' + esc(fd(y.date || e.date)) + ' \u00B7 ' + esc(e.no) + ' \u00B7 Locked</div></div>'));
+    if (num(e.held) > 0) L.push('<div class="ocard" style="cursor:default;border-left:4px solid #b7791f"><div class="exr1"><b>Advance held for the customer</b><b>' + inr(e.held) + '</b></div><div class="hint">' + esc(e.no) + ' \u00B7 Locked</div></div>');
+  });
+  return L.join("");
+}
+function supLines(list){
+  return list.filter((e) => !e.cancelled && e.sup && e.sup.name && (num(e.sup.claim) > 0 || e.sup.status !== "Not claimed")).map((e) => {
+    const s = e.sup, got = s.status === "Money received", col = got ? "#0d6b33" : (s.status === "Rejected" ? "#a82a1c" : "#b7791f");
+    return '<div class="ocard" style="cursor:default;border-left:4px solid ' + col + '"><div class="exr1"><b>Refund from supplier</b><b style="color:' + col + '">' + (got ? inr(recAmt(s)) : inr(s.claim)) + '</b></div><div class="hint">' + esc(e.no) + ' \u00B7 ' + esc(s.status) + (got ? " \u00B7 " + esc(fd(s.recDate || s.statusDate)) + (s.recMode ? " \u00B7 " + esc(s.recMode) : "") + " \u00B7 Into: " + esc(s.recAcctName || "account not noted") : "") + '</div><div class="hint">Locked. Update it from the Suppliers screen. It closes the claim and does not change what you owe the supplier.</div></div>';
+  }).join("");
+}
+window.rfOrder = function(){
+  const list = creditsOf(), a = $("ceBox"), b = $("refBox"), c = $("supRefBox");
+  if (a) a.innerHTML = list.length ? blockHtml(list) : "";
+  if (b) { const h = refundLines(list); b.innerHTML = h ? '<div style="margin-top:.6rem"><b>Money returned from this order</b>' + h + '</div>' : ""; }
+  if (c) { const h = supLines(list); c.innerHTML = h ? '<div style="margin-top:.6rem">' + h + '</div>' : ""; }
+};
+})();
 
 window.__ordersReady = true;
 </script>

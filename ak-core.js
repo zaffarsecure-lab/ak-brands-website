@@ -361,7 +361,7 @@ export function buildOrderView(o){
     customerName: o.customer.firm || o.customer.name || "",
     items, mode: c.mode, goods: c.goods, gstAdded: c.mode === "excl" ? c.goodsTax : 0, gstIncluded: c.mode === "incl" ? c.tax : 0,
     freight: c.freightTotal, total: r2(c.payable - c.credit), received: c.received, balance: Math.max(0, c.balance),
-    payments: (o.payments || []).filter((p) => num(p.amount) > 0).map((p) => ({ date: p.date || "", kind: p.kind || "Part payment", amount: num(p.amount) })),
+    payments: (o.payments || []).filter((p) => num(p.amount) > 0).map((p) => ({ date: p.date || "", kind: p.kind || "Part payment", amount: num(p.amount) })).concat((o.credits || []).filter((x) => x && !x.cancelled && num(x.refunded) > 0).map((x) => ({ date: x.date || "", kind: "Returned to you", mode: x.mode || "", amount: -r2(num(x.refunded)) }))),
     delivery: { transporter: d.transporter || "", lr: d.lr || "", dispatchDate: d.dispatchDate || "", expectedDate: d.expectedDate || "", deliveredDate: d.deliveredDate || "", note: d.note || "" }
   };
 }
