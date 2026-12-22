@@ -111,7 +111,11 @@ export function calc(o){
   const freightBilled = fMode === "billed" ? fAmt : 0, freightCost = fMode === "ours" ? fAmt : 0;
   /* Additional charges: payer "us" = we paid it, not billed (reduces profit). payer "customer" = added to the bill, with its own GST and an optional cost to us. */
   const chargeList = (o.otherCharges || []).filter((c) => c && num(c.amount) > 0);
-  const extraCost = r2(chargeList.filter((c) => c.payer !== "customer").reduce((a, c) => a + num(c.amount), 0));
+  const extraCost = r2(chargeList.filter((c) => c.payer !== "customer" && c.payer !== "pre" && c.payer !== "direct").reduce((a, c) => a + num(c.amount), 0));
+  /* Prepaid charges: we paid, we collect from the customer later. Kept apart from the goods balance. Direct: the customer pays the transporter; shown only. */
+  const preList = chargeList.filter((c) => c.payer === "pre");
+  const chPre = r2(preList.reduce((a, c) => a + num(c.amount), 0)), chGot = r2(preList.reduce((a, c) => a + Math.min(num(c.amount), Math.max(0, num(c.got))), 0)), chDue = r2(chPre - chGot);
+  const chDirect = r2(chargeList.filter((c) => c.payer === "direct").reduce((a, c) => a + num(c.amount), 0));
   let chTaxable = 0, chTax = 0, chTotal = 0, chCost = 0;
   chargeList.filter((c) => c.payer === "customer").forEach((c) => { const t = splitTax(num(c.amount), num(c.gst), mode); chTaxable += t.taxable; chTax += t.tax; chTotal += t.total; chCost += num(c.cost); });
   const payable = goodsTotal + fs.total + chTotal;
@@ -127,7 +131,7 @@ export function calc(o){
   const margin = taxable > 0 ? (profit / taxable) * 100 : 0;
   const payStatus = payable <= 0 ? "No amount yet" : (balance <= 0 ? "Paid in full" : (received > 0 ? "Part paid" : "Unpaid"));
   const supStatus = sup <= 0 ? "No supplier amount" : (supDue <= 0 ? "Paid" : (supPaid > 0 ? "Part paid" : "Not paid"));
-  return { lines, mode, goods: r2(goods), taxable: r2(taxable), goodsTax: r2(goodsTax), freightTax: fs.tax, tax: r2(goodsTax + fs.tax + chTax), chargesBilled: r2(chTotal), chargesTaxable: r2(chTaxable), chargesTax: r2(chTax), chargesCost: r2(chCost), freightBilled, freightTotal: fs.total, freightCost, extraCost,
+  return { lines, mode, goods: r2(goods), taxable: r2(taxable), goodsTax: r2(goodsTax), freightTax: fs.tax, tax: r2(goodsTax + fs.tax + chTax), chargesBilled: r2(chTotal), chargesTaxable: r2(chTaxable), chargesTax: r2(chTax), chargesCost: r2(chCost), chPre, chGot, chDue, chDirect, freightBilled, freightTotal: fs.total, freightCost, extraCost,
     payable: r2(payable), credit: creditAmt, creditOut, received: r2(received), balance, sup: r2(sup), supPaid: r2(supPaid), supDue, profit, margin, payStatus, supStatus };
 }
 
@@ -360,8 +364,9 @@ export function buildOrderView(o){
     orderNo: o.orderNo || "", orderDate: o.orderDate || "", status: o.status || "Booked", extras,
     customerName: o.customer.firm || o.customer.name || "",
     items, mode: c.mode, goods: c.goods, gstAdded: c.mode === "excl" ? c.goodsTax : 0, gstIncluded: c.mode === "incl" ? c.tax : 0,
+    chg: (o.otherCharges || []).filter((x) => x && (x.payer === "pre" || x.payer === "direct") && num(x.amount) > 0).map((x) => ({ label: String(x.label || "Charge").slice(0, 40), kind: x.payer, amount: r2(num(x.amount)), left: x.payer === "pre" ? r2(Math.max(0, num(x.amount) - Math.max(0, num(x.got)))) : 0 })), chgDue: c.chDue,
     freight: c.freightTotal, total: r2(c.payable - c.credit), received: c.received, balance: Math.max(0, c.balance),
-    payments: (o.payments || []).filter((p) => num(p.amount) > 0).map((p) => ({ date: p.date || "", kind: p.kind || "Part payment", amount: num(p.amount) })).concat((o.credits || []).filter((x) => x && !x.cancelled && num(x.refunded) > 0).map((x) => ({ date: x.date || "", kind: "Returned to you", mode: x.mode || "", amount: -r2(num(x.refunded)) }))),
+    payments: (o.payments || []).filter((p) => num(p.amount) > 0).map((p) => ({ date: p.date || "", kind: p.kind || "Part payment", mode: p.mode || "", amount: num(p.amount) })).concat((o.credits || []).filter((x) => x && !x.cancelled && num(x.refunded) > 0).map((x) => ({ date: x.date || "", kind: "Returned to you", mode: x.mode || "", amount: -r2(num(x.refunded)) }))),
     delivery: { transporter: d.transporter || "", lr: d.lr || "", dispatchDate: d.dispatchDate || "", expectedDate: d.expectedDate || "", deliveredDate: d.deliveredDate || "", note: d.note || "" }
   };
 }

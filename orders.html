@@ -391,6 +391,7 @@ button.docbtn[disabled]{opacity:.6;cursor:wait}
         <div><label for="r_orderDate">Order date</label><input id="r_orderDate" type="date" data-sec="root" data-k="orderDate"></div>
         <div><label for="r_status">Status</label><select id="r_status" data-sec="root" data-k="status"></select></div>
       </div>
+      <div id="chgStrip"></div>
       <details class="stbox" id="stBox"><summary id="stSummary">Status dates</summary>
         <div id="stGrid" class="stgrid"></div>
         <p class="hint">Each status keeps its own date. Picking a status fills in today's date. Change it if it happened on another day.</p>
@@ -669,7 +670,7 @@ button.docbtn[disabled]{opacity:.6;cursor:wait}
     <div class="msg" id="formMsg" role="status"></div>
 
     <div class="savebar">
-      <div class="due">Balance due<b id="dueBar">&#8377;0</b></div>
+      <div class="due">Goods balance due<b id="dueBar">&#8377;0</b><span id="dueChg" style="display:block;font-size:.78rem;font-weight:700;color:#a45d00"></span></div>
       <button class="primary" id="saveBtn" type="button">Save order</button>
     </div>
   </div>
@@ -776,7 +777,7 @@ function orderCardHtml(o){
   const stCls = o.status === "Cancelled" || o.status === "Claim open" ? "bad" : (o.status === "Delivered" || o.status === "Closed" ? "ok" : "");
   return '<div class="ocard" data-open="' + esc(o.orderNo) + '"><h3><span>' + esc(o.orderNo) + ' &middot; ' + esc(o.customer.name || prettyPhone(o.customer.phone) || "No name") + '</span><span>' + (c.payable ? inr(c.payable) : "") + '</span></h3>' +
     '<p>' + esc(fmtDate(o.orderDate)) + (o.customer.phone ? ' &middot; ' + esc(prettyPhone(o.customer.phone)) : '') + ' &middot; ' + esc(what) + '</p>' +
-    '<div><span class="pill ' + stCls + '">' + esc(o.status) + '</span><span class="pill ' + payCls + '">Customer: ' + esc(c.payStatus) + '</span>' + (supCls ? '<span class="pill ' + supCls + '">Supplier: ' + esc(c.supStatus) + '</span>' : '') + (function(){ const pi = pendingInfo(o); return pi.skip ? "" : (pi.complete ? '<span class="pill ok">Complete \u2713</span>' : (pi.pending ? '<span class="pill bad">Action pending (' + pi.pending + ')</span>' : '<span class="pill wait">In transit, on schedule</span>')); })() + '</div>' +
+    '<div><span class="pill ' + stCls + '">' + esc(o.status) + '</span><span class="pill ' + payCls + '">Customer: ' + esc(c.payStatus) + '</span>' + (supCls ? '<span class="pill ' + supCls + '">Supplier: ' + esc(c.supStatus) + '</span>' : '') + (c.chDue > 0 ? '<span class="pill warn">Charges to collect ' + inr(c.chDue) + '</span>' : '') + (function(){ const pi = pendingInfo(o); return pi.skip ? "" : (pi.complete ? '<span class="pill ok">Complete \u2713</span>' : (pi.pending ? '<span class="pill bad">Action pending (' + pi.pending + ')</span>' : '<span class="pill wait">In transit, on schedule</span>')); })() + '</div>' +
     '<p>' + (c.balance > 0 ? 'Balance due ' + inr(c.balance) : 'No balance due') + (c.sup ? ' &middot; Profit ' + inr(c.profit) + ' (' + r2(c.margin) + '%)' : '') + (o.delivery.lr ? ' &middot; LR ' + esc(o.delivery.lr) : '') + '</p>' + linkLineHtml(o) + '</div>';
 }
 function linkLineHtml(o){
@@ -1100,7 +1101,7 @@ function customerDetailHtml(key){
   const sub = [cu.name && cu.firm ? cu.firm : "", cu.phone ? prettyPhone(cu.phone) : "", cu.city, cu.state, grpInfoText(key)].filter(Boolean).join(" \u00B7 ");
   const tile = (k, a, b, cls) => '<button type="button" class="tile ' + (cls || "") + '" data-ctile="' + k + '" data-ckey="' + esc(key) + '"><small>' + a + '</small><b>' + b + '</b><span class="go">Tap to see details</span></button>';
   return '<h2>' + esc(name) + '</h2><p class="hint">' + esc(sub) + '</p>' +
-    '<div class="tiles" style="margin-top:.6rem">' + tile("orders", "Orders and lots", mine.length + " &middot; " + lotCount(mine)) + tile("total", "Total ordered", inr(t.payable)) + tile("recv", "Received", inr(t.received)) + tile("owes", "Customer owes", inr(t.balance)) + tile("sup", "You owe suppliers", inr(t.supDue), "priv") + tile("profit", "Profit", inr(t.profit), "priv") + '</div>' +
+    '<div class="tiles" style="margin-top:.6rem">' + tile("orders", "Orders and lots", mine.length + " &middot; " + lotCount(mine)) + tile("total", "Total ordered", inr(t.payable)) + tile("recv", "Received", inr(t.received)) + tile("owes", "Customer owes", inr(t.balance)) + tile("sup", "You owe suppliers", inr(t.supDue), "priv") + tile("profit", "Profit", inr(t.profit), "priv") + (function(){ const lv = mine.filter((x) => x.status !== "Cancelled"), cd = lv.reduce((q, x) => q + calc(x).chDue, 0), dd = lv.reduce((q, x) => q + calc(x).chDirect, 0); return (cd > 0 || dd > 0) ? tile("chg", "Charges to collect (separate)", inr(cd)) + '<div class="tile"><small>Customer pays directly</small><b>' + inr(dd) + '</b><span class="go">Not counted</span></div>' : ""; })() + '</div>' +
     '<button type="button" class="small" data-newfor="' + esc(key) + '" style="margin-top:.8rem">New order for this customer</button> <button type="button" class="small dashbtn" data-cdash="' + esc(key) + '" style="margin-top:.8rem">Customer dashboard</button> <button type="button" class="small dashbtn" data-qshare="' + esc(key) + '" style="margin-top:.8rem">Share balance</button> ' + (ASK_ENABLED ? '<button type="button" class="small dashbtn" data-qask="' + esc(key) + '" style="margin-top:.8rem">Chat link</button> ' : '') + '' + (POST_ENABLED ? '<button type="button" class="small dashbtn" data-post="' + esc(key) + '" style="margin-top:.8rem">Make post</button>' : '') + '<span id="qsMsg" class="hint" style="display:block"></span>' + splitPanelHtml(mine) +
     '<p class="hint" style="margin-top:1rem">Newest booking first. Tap an order to open it.</p>' + mine.map(customerOrderRowHtml).join("");
 }
@@ -1129,6 +1130,11 @@ function customerTileHtml(key, tile){
     const list = live.filter((o) => calc(o).balance > 0).sort((a, b) => calc(b).balance - calc(a).balance);
     rows = list.map((o) => { const c = calc(o); total += c.balance; return row(o, inr(c.balance), lotLines(o), "Total " + inr(c.payable) + " &middot; Received " + inr(c.received) + " &middot; <b>Balance " + inr(c.balance) + "</b>"); }).join("");
     totalText = inr(total); if (!list.length) rows = '<p class="hint">Nothing is owed. All paid.</p>';
+  } else if (tile === "chg") {
+    title = "Charges to collect (separate)"; note = "Transport, porter and other charges we paid for this customer and still have to collect. Not part of the goods balance. Tap one to open its order.";
+    const list = live.filter((o) => calc(o).chDue > 0);
+    rows = list.map((o) => { const c = calc(o); total += c.chDue; return row(o, inr(c.chDue), (o.otherCharges || []).filter((x) => x && x.payer === "pre" && num(x.amount) > 0).map((x) => '<span class="r2">' + esc(x.label || "Charge") + " " + inr(num(x.amount)) + (num(x.got) > 0 ? " &middot; collected " + inr(num(x.got)) : "") + (x.paidOn ? " &middot; paid " + esc(fmtDate(x.paidOn)) : "") + '</span>').join(""), "Prepaid " + inr(c.chPre) + " &middot; Collected " + inr(c.chGot) + " &middot; <b>To collect " + inr(c.chDue) + "</b>"); }).join("");
+    totalText = inr(total); if (!list.length) rows = '<p class="hint">Nothing to collect.</p>';
   } else if (tile === "sup") {
     title = "You owe suppliers"; note = "Private. Orders where a supplier is still to be paid. Tap one to open it.";
     const list = live.filter((o) => calc(o).supDue > 0).sort((a, b) => calc(b).supDue - calc(a).supDue);
@@ -2687,7 +2693,7 @@ function bakTables(raw){
     (o.items || []).forEach((it, i) => { if (!(it.name && String(it.name).trim())) return; const ln = c.lines[i]; lRows.push([o.orderNo, o.orderDate, o.status || "", cu.name || cu.firm || "", it.lotNo || "", plain(it.name), it.hsn || "", num(it.qty), it.unit || "", num(it.custRate), num(it.gst), num(it.supRate), r2(ln.cust), r2(ln.sup)]); });
     (o.payments || []).forEach((p) => { if (num(p.amount) > 0) pRows.push([o.orderNo, cu.name || cu.firm || "", p.date || "", p.kind || "", p.mode || "", num(p.amount), p.ref || "", p.acctName || ""]); });
     (o.supplierPayments || []).forEach((p) => { if (num(p.amount) > 0) sRows.push([o.orderNo, sp.name || "", p.date || "", p.mode || "", num(p.amount), p.ref || "", p.acctName || ""]); });
-    (o.otherCharges || []).forEach((ch) => { if (ch && num(ch.amount) > 0) cRows.push([o.orderNo, o.orderDate, ch.label || "", ch.payer === "customer" ? "Customer pays" : "We pay", num(ch.amount), ch.payer === "customer" ? num(ch.gst) : "", ch.payer === "customer" ? (ch.cost === "" || ch.cost == null ? "" : num(ch.cost)) : ""]); });
+    (o.otherCharges || []).forEach((ch) => { if (ch && num(ch.amount) > 0) cRows.push([o.orderNo, o.orderDate, ch.label || "", ch.payer === "customer" ? "Customer pays (on bill)" : (ch.payer === "pre" ? "Prepaid by us, collected " + num(ch.got) : (ch.payer === "direct" ? "Customer pays transporter directly" : "We bear it")), num(ch.amount), ch.payer === "customer" ? num(ch.gst) : "", ch.payer === "customer" ? (ch.cost === "" || ch.cost == null ? "" : num(ch.cost)) : ""]); });
     const e = byCust.get(key) || { key, name: cu.firm || cu.name || "", person: cu.name || "", phone: cu.phone || "", city: cu.city || "", state: cu.state || "", gstin: cu.gstin || "", n: 0, sales: 0, rec: 0, bal: 0, first: "", last: "" };
     if (o.status !== "Cancelled") { e.n++; e.sales += c.payable; e.rec += c.received; e.bal += Math.max(0, c.balance); }
     e.first = !e.first || o.orderDate < e.first ? o.orderDate : e.first; e.last = !e.last || o.orderDate > e.last ? o.orderDate : e.last; byCust.set(key, e);
@@ -2740,7 +2746,7 @@ function renderTiles(){
   const t = (kind, a, b, cls) => '<button type="button" class="tile ' + (cls || "") + '" data-tile="' + kind + '"><small>' + a + '</small><b>' + b + '</b><span class="go">Tap to see details</span></button>';
   const infos = live.map((o) => pendingInfo(o)), need = infos.filter((p) => p.pending > 0), onTime = infos.filter((p) => p.waiting).length, proofs = need.reduce((a, p) => a + p.proofs, 0);
   const tp = '<button type="button" class="tile wide ' + (need.length ? "alert" : "good") + '" data-tile="pending"><small>Action pending</small><b>' + (need.length ? need.length + (need.length === 1 ? " order needs action" : " orders need action") : "Nothing needs action") + '</b><span class="go">' + (need.length ? proofs + (proofs === 1 ? " proof" : " proofs") + " missing" + (onTime ? ", " + onTime + " in transit on schedule" : "") + ". Tap to see" : (onTime ? onTime + " in transit, on schedule. Tap to see" : "Tap to see details")) + '</span></button>';
-  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + (window.ceTileHtml ? window.ceTileHtml() : "") + (window.acTileHtml ? window.acTileHtml() : "") + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + (window.bpTileHtml ? window.bpTileHtml() : "") + (window.lrTileHtml ? window.lrTileHtml() : "") + (window.lmTileHtml ? window.lmTileHtml() : "") + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
+  $("tiles").innerHTML = tp + remTileHtml() + dashTileHtml() + repTileHtml() + expTileHtml() + (window.ceTileHtml ? window.ceTileHtml() : "") + (window.acTileHtml ? window.acTileHtml() : "") + (window.chTileHtml ? window.chTileHtml() : "") + bakTileHtml() + bizTileHtml() + giftTileHtml() + grpTileHtml() + staffTileHtml() + vfTileHtml() + (window.bpTileHtml ? window.bpTileHtml() : "") + (window.lrTileHtml ? window.lrTileHtml() : "") + (window.lmTileHtml ? window.lmTileHtml() : "") + rcTileHtml() + t("open", "Open orders", open) + t("owes", "Customers owe you", inr(bal)) + t("supdue", "You owe suppliers", inr(sup), "priv") + t("profit", "Profit, all orders", inr(profit), "priv");
 }
 /* tap a tile: groups, then orders, then the order itself */
 let lastDetail = "";
@@ -2787,6 +2793,7 @@ function showDetail(kind){
   else if (kind === "expenses") $("detailBody").innerHTML = expScreenHtml();
   else if (kind === "backup") $("detailBody").innerHTML = bakScreenHtml();
   else if (kind === "accounts") { window.acOpen(); }
+  else if (kind === "chgs") { $("detailBody").innerHTML = window.chScreen(); }
   else if (kind === "credits") { window.ceOpen(); }
   else if (kind === "losses") { window.ceLossOpen(); }
   else if (kind === "suppliers") { window.spOpen(); }
@@ -3119,12 +3126,11 @@ async function learnTracker(){
 const safeUrl = (u) => { u = String(u || "").trim(); return /^https?:\/\/[^\s<>"']{4,500}$/i.test(u) ? u : ""; };
 const viewOf = (o) => {
   const v = buildOrderView(o);
-  v.paidForYou = (o.otherCharges || []).filter((c) => c && c.payer !== "customer" && c.show !== false && num(c.amount) > 0).map((c) => ({ label: String(c.label || "Other").slice(0, 40), amount: r2(num(c.amount)) }));
+  v.paidForYou = (o.otherCharges || []).filter((c) => c && isUsCh(c) && c.show !== false && num(c.amount) > 0).map((c) => ({ label: String(c.label || "Other").slice(0, 40), amount: r2(num(c.amount)) }));
   v.freeLogistics = (o.freight && o.freight.mode === "ours") ? { amount: r2(num(o.freight.amount)) } : null;
   const ti = trackInfo(o);
   v.delivery = Object.assign({}, v.delivery, { trackUrl: ti.url, trackCopyLr: ti.copyLr });
   v.files = (o.files || []).filter((f) => f.show && PRIVATE_SECS.indexOf(f.section) < 0).map((f) => ({ id: f.id, kind: f.kind, label: f.label, mime: f.mime, size: f.size, parts: f.parts }));
-  v.payments = (o.payments || []).filter((p) => num(p.amount) > 0).map((p) => ({ date: p.date || "", kind: p.kind || "Part payment", amount: num(p.amount), mode: p.mode || "" }));
   return v;
 };
 const viewData = () => Object.assign(viewOf(state), { pay: payData(), updatedAt: serverTimestamp() });
@@ -3777,21 +3783,26 @@ function refresh(){
   try { renderSectionSummaries(); renderPending(); renderStaffBox(); } catch (err) { console.error(err); }
   $("summary").innerHTML = summaryHtml(c);
   $("dueBar").textContent = inr(Math.max(0, c.balance));
+  try { if (window.chStrip) window.chStrip(c); } catch (err) { console.error(err); }
   c.lines.forEach((ln, i) => {
     const el = $("line" + i);
     if (el) el.innerHTML = ln.cust ? "Customer amount " + inr(ln.cust) + (ln.sup ? " &middot; Your cost " + inr(ln.sup) + " &middot; Profit " + inr(ln.profit) : "") : "";
   });
   $("docNos").textContent = "Tax invoice no.: " + (state.invoiceNo || "given when you first download it") + "   <->   URD bill no.: " + (state.urdNo || "given when you first download it") + "   (both belong to order " + (state.orderNo || "this order") + ", so they are linked)";
 }
-const chargesTotal = (o) => r2((o.otherCharges || []).filter((c) => !(c && c.payer === "customer")).reduce((a, c) => a + num(c && c.amount), 0));
+const isUsCh = (c) => !(c && (c.payer === "customer" || c.payer === "pre" || c.payer === "direct"));
+const chargesTotal = (o) => r2((o.otherCharges || []).filter(isUsCh).reduce((a, c) => a + num(c && c.amount), 0));
 const billedChargesTotal = (o) => r2((o.otherCharges || []).filter((c) => c && c.payer === "customer").reduce((a, c) => a + num(c.amount), 0));
-function renderChargeTotal(){ const t = chargesTotal(state), b = billedChargesTotal(state), el = $("chargeTotal"); if (el) el.textContent = [t > 0 ? "We paid: " + inr(t) : "", b > 0 ? "Added to the customer's bill: " + inr(b) : ""].filter(Boolean).join("   |   "); }
+function renderChargeTotal(){ const t = chargesTotal(state), b = billedChargesTotal(state), cc = calc(state), el = $("chargeTotal"); if (el) el.textContent = [t > 0 ? "We bear: " + inr(t) : "", b > 0 ? "Added to the customer's bill: " + inr(b) : "", cc.chPre > 0 ? "Prepaid by us: " + inr(cc.chPre) + " (collected " + inr(cc.chGot) + ", to collect " + inr(cc.chDue) + ")" : "", cc.chDirect > 0 ? "Customer pays directly: " + inr(cc.chDirect) + " (not counted)" : ""].filter(Boolean).join("   |   "); }
 function renderCharges(){
   const box = $("chargeBox"); if (!box) return; const list = state.otherCharges || [];
-  box.innerHTML = list.length ? list.map((c, i) => { const cu = c.payer === "customer", k = ' data-ci="' + i + '" data-ck="';
-    return '<div class="chgrow"><div class="two"><div><label>What was it for</label><input type="text" list="dlCharge" maxlength="40"' + k + 'label" value="' + esc(c.label || "") + '" placeholder="Porter, Labour, Packing..."></div><div><label>' + (cu ? "Amount charged to customer (&#8377;)" : "Amount we paid (&#8377;)") + '</label><input type="text" inputmode="decimal"' + k + 'amount" value="' + esc(c.amount || "") + '"></div></div>' +
-      '<label>Who pays</label><select' + k + 'payer"><option value="us"' + (cu ? "" : " selected") + '>We pay (not billed to the customer)</option><option value="customer"' + (cu ? " selected" : "") + '>Customer pays (added to the bill)</option></select>' +
-      (cu ? '<div class="two"><div><label>GST % on it <span class="hint">(if any)</span></label><input type="text" inputmode="decimal" list="dlGst"' + k + 'gst" value="' + esc(c.gst || "") + '"></div><div><label>What it cost us (&#8377;) <span class="hint">(optional)</span></label><input type="text" inputmode="decimal"' + k + 'cost" value="' + esc(c.cost || "") + '"></div></div><p class="hint" style="margin-top:0">The customer sees this as its own line. Leave "What it cost us" empty if the whole amount is your income. Type the cost if you paid someone for it, so your profit is right.</p>' : '<label class="chk"><input type="checkbox"' + k + 'show"' + (c.show !== false ? " checked" : "") + '> Mention it to the customer as paid by AK Brands Marketing</label>') +
+  box.innerHTML = list.length ? list.map((c, i) => { const py = c.payer === "customer" || c.payer === "pre" || c.payer === "direct" ? c.payer : "us", cu = py === "customer", k = ' data-ci="' + i + '" data-ck="', opt = (v, t) => '<option value="' + v + '"' + (py === v ? " selected" : "") + '>' + t + '</option>';
+    return '<div class="chgrow"><div class="two"><div><label>What was it for</label><input type="text" list="dlCharge" maxlength="40"' + k + 'label" value="' + esc(c.label || "") + '" placeholder="Transport, Porter, Packing..."></div><div><label>' + (cu ? "Amount charged to customer (&#8377;)" : "Amount (&#8377;)") + '</label><input type="text" inputmode="decimal"' + k + 'amount" value="' + esc(c.amount || "") + '"></div></div>' +
+      '<label>How is it handled</label><select' + k + 'payer">' + opt("pre", "Prepaid: we paid it, collect from the customer later") + opt("direct", "To pay: the customer pays the transporter directly") + opt("us", "We bear it (our cost, not billed)") + opt("customer", "Added to the customer's bill (on the invoice)") + '</select>' +
+      (py === "pre" ? '<div class="two"><div><label>Date we paid</label><input type="date"' + k + 'paidOn" value="' + esc(c.paidOn || "") + '"></div><div><label>Collected from customer so far (&#8377;)</label><input type="text" inputmode="decimal"' + k + 'got" value="' + esc(c.got || "") + '"></div></div><p class="hint" style="margin-top:0">This is kept apart from the goods balance. Type the amount each time the customer pays you part of it. To give up collecting it, change this to "We bear it".</p>' : "") +
+      (py === "direct" ? '<p class="hint" style="margin-top:0">Shown on the order and to the customer. It is not in what you collect and not in what you pay.</p>' : "") +
+      (cu ? '<div class="two"><div><label>GST % on it <span class="hint">(if any)</span></label><input type="text" inputmode="decimal" list="dlGst"' + k + 'gst" value="' + esc(c.gst || "") + '"></div><div><label>What it cost us (&#8377;) <span class="hint">(optional)</span></label><input type="text" inputmode="decimal"' + k + 'cost" value="' + esc(c.cost || "") + '"></div></div><p class="hint" style="margin-top:0">The customer sees this as its own line and it becomes part of the bill. Leave "What it cost us" empty if the whole amount is your income. Type the cost if you paid someone for it, so your profit is right.</p>' : "") +
+      (py === "us" ? '<label class="chk"><input type="checkbox"' + k + 'show"' + (c.show !== false ? " checked" : "") + '> Mention it to the customer as paid by AK Brands Marketing</label>' : "") +
       '<button type="button" class="small" data-crm="' + i + '">Remove</button></div>'; }).join("") : '<p class="hint">None added.</p>';
   renderChargeTotal();
 }
@@ -3891,9 +3902,10 @@ async function persistOrder(){
   const sGst = String((state.supplier || {}).gstin || "").trim().toUpperCase();
   if (sGst && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(sGst)) throw new UserError("The supplier GST number does not look right. It has 15 letters and numbers, like 29ABCDE1234F1Z5. Leave it empty if you do not have it.");
   state.supplier.gstin = sGst;
-  const chargesClean = (state.otherCharges || []).map((c) => { const cu = !!c && c.payer === "customer"; return { label: String((c && c.label) || "").trim().slice(0, 40), amount: String((c && c.amount) || "").trim(), payer: cu ? "customer" : "us", show: !c || c.show !== false, gst: cu ? String(c.gst || "").trim() : "", cost: cu ? String(c.cost || "").trim() : "" }; }).filter((c) => c.label || num(c.amount) > 0);
+  const chargesClean = (state.otherCharges || []).map((c) => { const cu = !!c && c.payer === "customer", pre = !!c && c.payer === "pre", py = cu ? "customer" : (pre ? "pre" : (c && c.payer === "direct" ? "direct" : "us")); return { label: String((c && c.label) || "").trim().slice(0, 40), amount: String((c && c.amount) || "").trim(), payer: py, show: !c || c.show !== false, gst: cu ? String(c.gst || "").trim() : "", cost: cu ? String(c.cost || "").trim() : "", got: pre ? String(c.got || "").trim() : "", paidOn: pre ? String(c.paidOn || "").trim() : "" }; }).filter((c) => c.label || num(c.amount) > 0);
   const okNum = (x) => /^\d+(\.\d+)?$/.test(String(x).replace(/,/g, ""));
-  for (const c of chargesClean) { if (!c.label) throw new UserError("Name each additional charge, for example Porter, Labour or Packing."); if (!(num(c.amount) > 0)) throw new UserError("Type an amount for the charge \u201C" + c.label + "\u201D, or remove it."); if (c.payer === "customer") { if (c.gst && !(okNum(c.gst) && num(c.gst) <= 100)) throw new UserError("The GST % for \u201C" + c.label + "\u201D must be a number from 0 to 100."); if (c.cost && !okNum(c.cost)) throw new UserError("\u201CWhat it cost us\u201D for \u201C" + c.label + "\u201D must be an amount, or leave it empty."); } }
+  for (const c of chargesClean) { if (!c.label) throw new UserError("Name each additional charge, for example Porter, Labour or Packing."); if (!(num(c.amount) > 0)) throw new UserError("Type an amount for the charge \u201C" + c.label + "\u201D, or remove it."); if (c.payer === "pre" && c.got && !(okNum(c.got) && num(c.got) <= num(c.amount))) throw new UserError("\u201CCollected so far\u201D for \u201C" + c.label + "\u201D must be an amount, not more than the charge itself.");
+ if (c.payer === "customer") { if (c.gst && !(okNum(c.gst) && num(c.gst) <= 100)) throw new UserError("The GST % for \u201C" + c.label + "\u201D must be a number from 0 to 100."); if (c.cost && !okNum(c.cost)) throw new UserError("\u201CWhat it cost us\u201D for \u201C" + c.label + "\u201D must be an amount, or leave it empty."); } }
   state.otherCharges = chargesClean;
   const isNew = !state.orderNo;
   const orderNo = isNew ? await nextOrderNo() : state.orderNo;
@@ -5302,6 +5314,34 @@ window.rfOrder = function(){
 };
 })();
 
+
+/* ---------- Transport, porter and other charges: kept apart from the goods balance ---------- */
+(function(){
+  const st = document.createElement("style");
+  st.textContent = ".chS{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem;margin:.7rem 0}.chB{border:2px solid;border-radius:12px;padding:.5rem .3rem;text-align:center;min-width:0}.chB small{display:block;font-size:.7rem;font-weight:700;line-height:1.2}.chB b{display:block;font-size:1rem;margin:.15rem 0;overflow-wrap:anywhere}.chB em{font-style:normal;font-size:.7rem;font-weight:700}.chB.r{border-color:#8e2a2a;background:#fdeaea;color:#8e2a2a}.chB.a{border-color:#a45d00;background:#fff3df;color:#a45d00}.chB.g{border-color:#1d6b3a;background:#e6f4ea;color:#1d6b3a}.chB.n{border-color:#d9d2bd;background:#fff;color:#5d6677}";
+  document.head.appendChild(st);
+  const cls = (paid, total) => total <= 0 ? "n" : (paid <= 0 ? "r" : (paid >= total - 0.004 ? "g" : "a"));
+  const box = (t, amt, paid, total, w) => { const k = cls(paid, total); return '<div class="chB ' + k + '"><small>' + t + '</small><b>' + inr(amt) + '</b><em>' + (k === "n" ? "Nothing on this order" : (k === "r" ? "Yet to " + w[0] : (k === "a" ? "Part " + w[1] : "Fully " + w[1]))) + '</em></div>'; };
+  window.chStrip = function(c){
+    const el = $("chgStrip"); if (!el) return;
+    const tot = Math.max(0, c.payable - c.credit);
+    el.innerHTML = '<div class="chS">' + box("Customer amount", tot, Math.max(0, c.received), tot, ["collect", "collected"]) + box("Transport / other charges", c.chPre, c.chGot, c.chPre, ["collect", "collected"]) + box("Supplier amount", c.sup, c.supPaid, c.sup, ["pay", "paid"]) + '</div>';
+    const d = $("dueChg"); if (d) d.textContent = c.chPre > 0 ? "Charges to collect (separate) " + inr(c.chDue) : "";
+  };
+  const live = () => orders.filter((o) => o.status !== "Cancelled");
+  window.chTotals = function(){ let due = 0, direct = 0, got = 0, ours = 0, n = 0; live().forEach((o) => { const c = calc(o); due += c.chDue; direct += c.chDirect; got += c.chGot; ours += c.extraCost; if (c.chDue > 0) n++; }); return { due: r2(due), direct: r2(direct), got: r2(got), ours: r2(ours), n }; };
+  window.chTileHtml = function(){ const t = window.chTotals(); if (!(t.due > 0 || t.direct > 0 || t.got > 0)) return ""; return '<button type="button" class="tile" data-tile="chgs"><small>Transport and other charges to collect</small><b style="color:#a45d00">' + inr(t.due) + '</b><span class="go">Separate from customers owe you. ' + (t.direct > 0 ? "Customers pay directly " + inr(t.direct) + ". " : "") + 'Tap to see</span></button>'; };
+  window.chScreen = function(){
+    const t = window.chTotals(), rows = [];
+    live().forEach((o) => { const c = calc(o); if (c.chPre > 0 || c.chDirect > 0) rows.push({ o, c }); });
+    rows.sort((a, b) => b.c.chDue - a.c.chDue);
+    const line = (x) => '<button type="button" class="drow" data-open="' + esc(x.o.orderNo) + '"><span class="r1"><span>' + esc(x.o.orderNo) + ' &middot; ' + esc(x.o.customer.name || x.o.customer.firm || prettyPhone(x.o.customer.phone) || "No name") + '</span><span>' + (x.c.chDue > 0 ? "To collect " + inr(x.c.chDue) : (x.c.chPre > 0 ? "Collected" : "Direct")) + '</span></span><span class="r2">' + (x.o.otherCharges || []).filter((y) => y && (y.payer === "pre" || y.payer === "direct") && num(y.amount) > 0).map((y) => esc(y.label || "Charge") + " " + inr(num(y.amount)) + (y.payer === "direct" ? " (customer pays directly)" : (num(y.got) > 0 ? " (collected " + inr(num(y.got)) + ")" : "")) + (y.payer === "pre" && y.paidOn ? " &middot; paid " + esc(fmtDate(y.paidOn)) : "")).join(" &middot; ") + '</span></button>';
+    const a = rows.filter((x) => x.c.chDue > 0), b = rows.filter((x) => x.c.chDue <= 0);
+    return '<h2>Transport and other charges</h2><div class="bigtot">' + inr(t.due) + '</div><p class="hint">To collect from customers. This is kept apart from "Customers owe you". Collected so far ' + inr(t.got) + '. Customers paying the transporter directly ' + inr(t.direct) + ' (information only). Charges we bear ' + inr(t.ours) + ' (reduce profit).</p>' +
+      '<h3 style="margin:.8rem 0 .3rem">Still to collect (' + a.length + ')</h3>' + (a.map(line).join("") || '<p class="hint">Nothing to collect.</p>') +
+      '<h3 style="margin:.8rem 0 .3rem">Collected in full or paid directly (' + b.length + ')</h3>' + (b.map(line).join("") || '<p class="hint">None.</p>');
+  };
+})();
 window.__ordersReady = true;
 </script>
 </body>

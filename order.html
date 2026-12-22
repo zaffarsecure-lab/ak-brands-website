@@ -197,7 +197,7 @@ dialog::backdrop{background:rgba(10,18,30,.7)}
 .cta.off{opacity:.45;pointer-events:none}
 #payOther{width:100%;font:inherit;padding:.7rem;border:1px solid var(--ink);border-radius:8px;margin-bottom:.3rem}
 .cta{display:block;text-align:center;text-decoration:none;font-weight:700;padding:.85rem 1rem;border-radius:8px;background:var(--wa);color:#0a0a0a}
-</style>
+.chgbox{background:#fff3df;border:1px solid #e0b46a;border-radius:12px;padding:.6rem .75rem;margin:.7rem 0;color:#7a4500}.chgbox h3,.chgbox .ct{margin:0 0 .3rem;font-size:.95rem}.chgbox .kv{border:0;padding:.15rem 0}.chgbox .ng{font-size:.8rem;margin:.3rem 0 0;color:#7a4500}.chgtag{margin-top:.35rem;padding:.3rem .5rem;border-radius:8px;background:#fff3df;color:#7a4500;font-size:.8rem}</style>
 </head>
 <body>
 <header class="site-header">
@@ -263,6 +263,14 @@ if (mb && md) {
 
 function message(title, text){ $("app").innerHTML = '<div class="state"><strong>' + esc(title) + '</strong>' + esc(text) + '</div>' + '<a class="cta" href="https://wa.me/' + WA + '">Message us on WhatsApp</a>'; }
 const row = (a, b, cls) => '<div class="kv ' + (cls || "") + '"><span>' + a + '</span><span>' + b + '</span></div>';
+const chgBlock = (o) => {
+  const L = (o.chg || []); if (!L.length) return "";
+  let h = '<div class="chgbox"><div class="ct"><b>Transport and other charges</b></div>';
+  L.forEach((x) => { h += row(esc(x.label) + (x.kind === "direct" ? " <small>(you pay the transporter directly)</small>" : (x.left <= 0 ? " <small>(paid)</small>" : (x.left < x.amount ? " <small>(part paid)</small>" : ""))), x.kind === "direct" ? inr(x.amount) : (x.left > 0 ? inr(x.left) + " to pay" : "Nil")); });
+  const due = Number(o.chgDue) || 0;
+  return h + (due > 0 ? row("<b>Charges to pay us</b>", "<b>" + inr(due) + "</b>") : "") + '<p class="ng">These charges are not part of the order total or the balance above.</p></div>';
+};
+
 
 /* ---------- Pay now: the customer chooses how much (suggested, full balance, or any amount) ---------- */
 const money2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -395,7 +403,7 @@ function render(v){
   const msg = "Hello AK Brands Marketing, I have a question about my order " + v.orderNo + ".";
   $("app").innerHTML =
     '<div class="ov-top"><div class="small">Order Confirmed</div><h1>' + esc(v.orderNo) + '</h1><div class="meta">' + (v.orderDate ? '<span>' + esc(fmtDate(v.orderDate)) + '</span>' : '') + (v.customerName ? '<span>For ' + esc(v.customerName) + '</span>' : '') + '</div><span class="pillst">' + esc(v.status) + '</span></div>' +
-    payCard(v) + '<div class="ov-card"><h2>Your order</h2>' + items + totals + '</div>' + pay + del +
+    payCard(v) + '<div class="ov-card"><h2>Your order</h2>' + items + totals + '</div>' + pay + chgBlock(v) + del +
     '<p class="note2">Your tax invoice and other documents are shared with you personally by AK Brands Marketing.</p>' +
     '<a class="cta" href="https://wa.me/' + WA + '?text=' + encodeURIComponent(msg) + '">Questions? Message us on WhatsApp</a>';
   document.title = "Order " + v.orderNo + " | AK Brands Marketing";

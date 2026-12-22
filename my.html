@@ -284,7 +284,7 @@ button.link{background:none;border:0;color:var(--ink);text-decoration:underline;
 .lrcard{background:#fff;border:1px solid var(--ink);border-left:5px solid var(--gold);border-radius:8px;padding:.8rem .9rem;margin:.5rem 0}
 .lrcard small{display:block;color:var(--muted);margin-top:.2rem}
 .gift{border:1px solid #12803f;background:#e7f6ec;color:#0b6b32;border-radius:8px;padding:.55rem .7rem;margin:.5rem 0;font-weight:600}
-</style>
+.chgbox{background:#fff3df;border:1px solid #e0b46a;border-radius:12px;padding:.6rem .75rem;margin:.7rem 0;color:#7a4500}.chgbox h3,.chgbox .ct{margin:0 0 .3rem;font-size:.95rem}.chgbox .kv{border:0;padding:.15rem 0}.chgbox .ng{font-size:.8rem;margin:.3rem 0 0;color:#7a4500}.chgtag{margin-top:.35rem;padding:.3rem .5rem;border-radius:8px;background:#fff3df;color:#7a4500;font-size:.8rem}</style>
 </head>
 <body>
 <header class="site-header">
@@ -347,6 +347,14 @@ if (mb && md) { mb.addEventListener("click", (e) => { e.stopPropagation(); md.cl
 
 function message(title, text){ $("app").innerHTML = '<div class="state"><strong>' + esc(title) + '</strong>' + esc(text) + '</div><a class="cta" href="https://wa.me/' + WA + '">Message us on WhatsApp</a>'; }
 const row = (a, b, cls) => '<div class="kv ' + (cls || "") + '"><span>' + a + '</span><span>' + b + '</span></div>';
+const chgBlock = (o) => {
+  const L = (o.chg || []); if (!L.length) return "";
+  let h = '<div class="chgbox"><div class="ct"><b>Transport and other charges</b></div>';
+  L.forEach((x) => { h += row(esc(x.label) + (x.kind === "direct" ? " <small>(you pay the transporter directly)</small>" : (x.left <= 0 ? " <small>(paid)</small>" : (x.left < x.amount ? " <small>(part paid)</small>" : ""))), x.kind === "direct" ? inr(x.amount) : (x.left > 0 ? inr(x.left) + " to pay" : "Nil")); });
+  const due = Number(o.chgDue) || 0;
+  return h + (due > 0 ? row("<b>Charges to pay us</b>", "<b>" + inr(due) + "</b>") : "") + '<p class="ng">These charges are not part of the order total or the balance above.</p></div>';
+};
+
 const money2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 /* ---------- paying: the customer chooses how much ---------- */
@@ -535,7 +543,7 @@ function lotCard(o, it, oi, ii){
     const delFiles = fileBtns(o.files, ["bilty", "other"], String(oi));
     const hasD = d.transporter || d.lr || d.dispatchDate || d.expectedDate || d.deliveredDate || okUrl(d.trackUrl) || delFiles;
     const del = hasD ? '<div class="sec">Delivery</div>' + (d.transporter ? row("Transport", esc(d.transporter)) : "") + (d.lr ? row("LR / tracking number", esc(d.lr)) + '<p class="note2" style="margin:.2rem 0"><button type="button" class="cp" data-lrfilter="' + esc(d.lr) + '">Show all lots on this LR</button></p>' : "") + (d.dispatchDate ? row("Dispatched on", esc(fmtDate(d.dispatchDate))) : "") + (d.expectedDate ? row("Expected delivery", esc(fmtDate(d.expectedDate))) : "") + (d.deliveredDate ? row("Delivered on", esc(fmtDate(d.deliveredDate))) : "") + trackBtn(d) + delFiles : "";
-    more = totals + payBlock + del;
+    more = totals + payBlock + chgBlock(o) + del;
   }
   const links = [];
   if (payable(o)) links.push('<a class="go" href="#" data-order="' + oi + '">Pay now</a>');
@@ -546,9 +554,10 @@ function lotCard(o, it, oi, ii){
   const pend = !cancelled && Number(o.balance) > 0
     ? '<div class="r2" style="margin-top:.4rem">' + (multi ? "Whole order: " : "") + (Number(o.received) > 0 ? '<b style="color:#0b6b32">Paid ' + inr(o.received) + '</b> &middot; ' : '') + '<b style="color:#a82a1c">Pending ' + inr(o.balance) + '</b></div>'
     : "";
+  const chgTag = (!cancelled && ii === 0 && (o.chg || []).length) ? '<div class="chgtag">' + (o.chg || []).map((x) => esc(x.label) + ' ' + (x.kind === "direct" ? inr(x.amount) + ' (you pay the transporter)' : (x.left > 0 ? inr(x.left) + ' to pay' : 'paid'))).join(' &middot; ') + ' &middot; not in the balance</div>' : "";
   return '<details class="oc" id="lot-' + oi + '-' + ii + '"><summary><div class="r1"><span class="lotno">' + title + '</span><span>' + (cancelled || !it.amount ? "" : inr(it.amount)) + '</span></div>' +
     '<div class="r2">' + sub + '</div>' +
-    '<div class="pills"><div><span class="pl ' + stCls + '">' + esc(o.status) + '</span>' + payPill(o) + '</div>' + (payable(o) ? '<button type="button" class="paysm" data-order="' + oi + '">Pay now</button>' : '') + '</div>' + pend + '</summary>' +
+    '<div class="pills"><div><span class="pl ' + stCls + '">' + esc(o.status) + '</span>' + payPill(o) + '</div>' + (payable(o) ? '<button type="button" class="paysm" data-order="' + oi + '">Pay now</button>' : '') + '</div>' + pend + chgTag + '</summary>' +
     '<div class="inner">' + body + more + '<div class="btnrow">' + links.join("") + '</div></div></details>';
 }
 let F = { q: "", ship: "all", pay: "all", from: "", to: "", tr: "" };
@@ -713,6 +722,7 @@ function render(v){
   VIEW = v; ORD = v.orders || [];
   const live = ORD.filter((o) => o.status !== "Cancelled");
   const total = live.reduce((a, o) => a + (Number(o.total) || 0), 0), paid = live.reduce((a, o) => a + (Number(o.received) || 0), 0), due = live.reduce((a, o) => a + (Number(o.balance) || 0), 0);
+  const chgSum = live.reduce((a, o) => a + (Number(o.chgDue) || 0), 0), chgDir = live.reduce((a, o) => a + (o.chg || []).filter((x) => x.kind === "direct").reduce((b, x) => b + (Number(x.amount) || 0), 0), 0);
   const nLots = ORD.reduce((a, o) => a + itemsOf(o).length, 0);
   const canPay = ORD.some(payable);
   const trs = Array.from(new Set(ORD.map((o) => String((o.delivery || {}).transporter || "").trim()).filter(Boolean))).sort();
@@ -722,6 +732,7 @@ function render(v){
     '<div class="tiles3"><button type="button" class="tl" data-tile="total"><small>Total ordered</small><b>' + inr(total) + '</b><span class="go">Tap to see</span></button>' +
     '<button type="button" class="tl paid" data-tile="paid"><small>Paid so far</small><b>' + inr(paid) + '</b><span class="go">Tap to see</span></button>' +
     '<button type="button" class="tl due' + (due > 0 ? '' : ' zero') + '" data-tile="due"><small>Balance to pay</small><b>' + inr(due) + '</b><span class="go">Tap to see</span></button></div>' +
+    (chgSum > 0 || chgDir > 0 ? '<div class="chgbox"><div class="kv"><b>Charges to pay us (separate)</b><b>' + inr(chgSum) + '</b></div>' + (chgDir > 0 ? '<div class="kv"><span>You pay the transporter directly</span><span>' + inr(chgDir) + '</span></div>' : '') + '<p class="ng">Transport and porter charges are shown under each order. They are not part of the balance above.</p></div>' : '') +
     (ownerMode() ? '<button type="button" class="qsh" data-qshare="1">Quick share: picture and link</button><p class="note2 qsn" id="qshMsg">Only you see this button. It sends the customer a picture of this summary together with the link.</p>' : '') +
     (canPay ? '<button type="button" class="paybig" data-payall="1">Pay now<small>Balance ' + inr(due) + '</small></button>' : '') +
     (ASK_ENABLED && nLots ? askBoxHtml() : '') +
