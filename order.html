@@ -265,10 +265,9 @@ function message(title, text){ $("app").innerHTML = '<div class="state"><strong>
 const row = (a, b, cls) => '<div class="kv ' + (cls || "") + '"><span>' + a + '</span><span>' + b + '</span></div>';
 const chgBlock = (o) => {
   const L = (o.chg || []); if (!L.length) return "";
-  let h = '<div class="chgbox"><div class="ct"><b>Transport and other charges</b></div>';
-  L.forEach((x) => { h += row(esc(x.label) + (x.kind === "direct" ? " <small>(you pay the transporter directly)</small>" : (x.left <= 0 ? " <small>(paid)</small>" : (x.left < x.amount ? " <small>(part paid)</small>" : ""))), x.kind === "direct" ? inr(x.amount) : (x.left > 0 ? inr(x.left) + " to pay" : "Nil")); });
-  const due = Number(o.chgDue) || 0;
-  return h + (due > 0 ? row("<b>Charges to pay us</b>", "<b>" + inr(due) + "</b>") : "") + '<p class="ng">These charges are not part of the order total or the balance above.</p></div>';
+  let h = '<div class="chgbox"><div class="ct"><b>Transport and other charges</b> <small>(separate line, included in the total below)</small></div>';
+  L.forEach((x) => { h += row(esc(x.label) + (x.kind === "direct" ? " <small>(you pay the transporter directly, not in the total)</small>" : (x.left <= 0 ? " <small>(paid)</small>" : (x.left < x.amount ? " <small>(part paid, " + inr(x.left) + " left)</small>" : ""))), inr(x.amount)); });
+  return h + '</div>';
 };
 
 
@@ -390,7 +389,8 @@ function render(v){
   (v.extras || []).forEach((x) => { totals += row(esc(x.label) + " (additional charge)", inr(x.amount)); });
   if (v.freeLogistics) totals += '<div class="gift">' + (v.freeLogistics.amount > 0 ? "Logistics worth " + inr(v.freeLogistics.amount) + " paid" : "Logistics paid") + ' by AK Brands Marketing as a gift. Free for you.</div>';
   if (v.paidForYou && v.paidForYou.length) totals += '<div class="gift">AK Brands Marketing also paid for you: ' + v.paidForYou.map((x) => esc(x.label) + " " + inr(x.amount)).join(", ") + '. Free for you.</div>';
-  totals += row("Total amount", inr(v.total), "tot") + (v.gstIncluded ? '<p class="note2">The total includes GST of ' + inr(v.gstIncluded) + '.</p>' : '');
+  if (v.chgTotal > 0 || (v.chg || []).length) totals += (v.chgTotal > 0 ? row("Goods and bill total", inr(v.total - v.chgTotal)) : "") + chgBlock(v);
+  totals += row(v.chgTotal > 0 ? "Total to pay (goods + charges)" : "Total amount", inr(v.total), "tot") + (v.gstIncluded ? '<p class="note2">The total includes GST of ' + inr(v.gstIncluded) + '.</p>' : '');
   const pays = (v.payments || []).map((p) => row(esc(p.kind) + (p.mode ? ' &middot; ' + esc(p.mode) : '') + (p.date ? ' <span style="font-weight:400;color:#5c6869">(' + esc(fmtDate(p.date)) + ')</span>' : ''), inr(p.amount))).join("");
   const payFiles = fileBtns(v.files, ["payment"], "o");
   const pay = '<div class="ov-card"><h2>Payments</h2>' + (pays || '<p class="note2" style="margin-top:0">No payment received yet.</p>') + payFiles +
@@ -403,7 +403,7 @@ function render(v){
   const msg = "Hello AK Brands Marketing, I have a question about my order " + v.orderNo + ".";
   $("app").innerHTML =
     '<div class="ov-top"><div class="small">Order Confirmed</div><h1>' + esc(v.orderNo) + '</h1><div class="meta">' + (v.orderDate ? '<span>' + esc(fmtDate(v.orderDate)) + '</span>' : '') + (v.customerName ? '<span>For ' + esc(v.customerName) + '</span>' : '') + '</div><span class="pillst">' + esc(v.status) + '</span></div>' +
-    payCard(v) + '<div class="ov-card"><h2>Your order</h2>' + items + totals + '</div>' + pay + chgBlock(v) + del +
+    payCard(v) + '<div class="ov-card"><h2>Your order</h2>' + items + totals + '</div>' + pay + del +
     '<p class="note2">Your tax invoice and other documents are shared with you personally by AK Brands Marketing.</p>' +
     '<a class="cta" href="https://wa.me/' + WA + '?text=' + encodeURIComponent(msg) + '">Questions? Message us on WhatsApp</a>';
   document.title = "Order " + v.orderNo + " | AK Brands Marketing";

@@ -349,10 +349,9 @@ function message(title, text){ $("app").innerHTML = '<div class="state"><strong>
 const row = (a, b, cls) => '<div class="kv ' + (cls || "") + '"><span>' + a + '</span><span>' + b + '</span></div>';
 const chgBlock = (o) => {
   const L = (o.chg || []); if (!L.length) return "";
-  let h = '<div class="chgbox"><div class="ct"><b>Transport and other charges</b></div>';
-  L.forEach((x) => { h += row(esc(x.label) + (x.kind === "direct" ? " <small>(you pay the transporter directly)</small>" : (x.left <= 0 ? " <small>(paid)</small>" : (x.left < x.amount ? " <small>(part paid)</small>" : ""))), x.kind === "direct" ? inr(x.amount) : (x.left > 0 ? inr(x.left) + " to pay" : "Nil")); });
-  const due = Number(o.chgDue) || 0;
-  return h + (due > 0 ? row("<b>Charges to pay us</b>", "<b>" + inr(due) + "</b>") : "") + '<p class="ng">These charges are not part of the order total or the balance above.</p></div>';
+  let h = '<div class="chgbox"><div class="ct"><b>Transport and other charges</b> <small>(separate line, included in the total below)</small></div>';
+  L.forEach((x) => { h += row(esc(x.label) + (x.kind === "direct" ? " <small>(you pay the transporter directly, not in the total)</small>" : (x.left <= 0 ? " <small>(paid)</small>" : (x.left < x.amount ? " <small>(part paid, " + inr(x.left) + " left)</small>" : ""))), inr(x.amount)); });
+  return h + '</div>';
 };
 
 const money2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -536,14 +535,15 @@ function lotCard(o, it, oi, ii){
     (o.extras || []).forEach((x) => { totals += row(esc(x.label) + " (additional charge)", inr(x.amount)); });
     if (o.freeLogistics) totals += '<div class="gift">' + (o.freeLogistics.amount > 0 ? "Logistics worth " + inr(o.freeLogistics.amount) + " paid" : "Logistics paid") + ' by AK Brands Marketing as a gift. Free for you.</div>';
     if (o.paidForYou && o.paidForYou.length) totals += '<div class="gift">AK Brands Marketing also paid for you: ' + o.paidForYou.map((x) => esc(x.label) + " " + inr(x.amount)).join(", ") + '. Free for you.</div>';
-    totals += row("Order total", inr(o.total), "tot");
+    if (o.chgTotal > 0 || (o.chg || []).length) totals += (o.chgTotal > 0 ? row("Goods and bill total", inr(o.total - o.chgTotal)) : "") + chgBlock(o);
+    totals += row(o.chgTotal > 0 ? "Total to pay (goods + charges)" : "Order total", inr(o.total), "tot");
     const pays = (o.payments || []).map((p) => row(esc(p.kind) + (p.mode ? ' &middot; ' + esc(p.mode) : '') + (p.date ? ' <span style="font-weight:400;color:#5c6869">(' + esc(fmtDate(p.date)) + ')</span>' : ''), inr(p.amount))).join("");
     const payBlock = '<div class="sec">Payments on this order</div>' + (pays || '<p class="note2" style="margin:0">No payment received yet.</p>') + fileBtns(o.files, ["payment"], String(oi)) + row("Received so far", inr(o.received)) + row(o.balance > 0 ? "Balance to pay" : "Balance", o.balance > 0 ? inr(o.balance) : "Nil", "tot");
     const d = o.delivery || {};
     const delFiles = fileBtns(o.files, ["bilty", "other"], String(oi));
     const hasD = d.transporter || d.lr || d.dispatchDate || d.expectedDate || d.deliveredDate || okUrl(d.trackUrl) || delFiles;
     const del = hasD ? '<div class="sec">Delivery</div>' + (d.transporter ? row("Transport", esc(d.transporter)) : "") + (d.lr ? row("LR / tracking number", esc(d.lr)) + '<p class="note2" style="margin:.2rem 0"><button type="button" class="cp" data-lrfilter="' + esc(d.lr) + '">Show all lots on this LR</button></p>' : "") + (d.dispatchDate ? row("Dispatched on", esc(fmtDate(d.dispatchDate))) : "") + (d.expectedDate ? row("Expected delivery", esc(fmtDate(d.expectedDate))) : "") + (d.deliveredDate ? row("Delivered on", esc(fmtDate(d.deliveredDate))) : "") + trackBtn(d) + delFiles : "";
-    more = totals + payBlock + chgBlock(o) + del;
+    more = totals + payBlock + del;
   }
   const links = [];
   if (payable(o)) links.push('<a class="go" href="#" data-order="' + oi + '">Pay now</a>');
@@ -554,7 +554,7 @@ function lotCard(o, it, oi, ii){
   const pend = !cancelled && Number(o.balance) > 0
     ? '<div class="r2" style="margin-top:.4rem">' + (multi ? "Whole order: " : "") + (Number(o.received) > 0 ? '<b style="color:#0b6b32">Paid ' + inr(o.received) + '</b> &middot; ' : '') + '<b style="color:#a82a1c">Pending ' + inr(o.balance) + '</b></div>'
     : "";
-  const chgTag = (!cancelled && ii === 0 && (o.chg || []).length) ? '<div class="chgtag">' + (o.chg || []).map((x) => esc(x.label) + ' ' + (x.kind === "direct" ? inr(x.amount) + ' (you pay the transporter)' : (x.left > 0 ? inr(x.left) + ' to pay' : 'paid'))).join(' &middot; ') + ' &middot; not in the balance</div>' : "";
+  const chgTag = (!cancelled && ii === 0 && (o.chg || []).length) ? '<div class="chgtag">' + (o.chg || []).map((x) => esc(x.label) + ' ' + (x.kind === "direct" ? inr(x.amount) + ' (you pay the transporter)' : (x.left > 0 ? inr(x.left) + ' to pay' : 'paid'))).join(' &middot; ') + ' &middot; included in the balance</div>' : "";
   return '<details class="oc" id="lot-' + oi + '-' + ii + '"><summary><div class="r1"><span class="lotno">' + title + '</span><span>' + (cancelled || !it.amount ? "" : inr(it.amount)) + '</span></div>' +
     '<div class="r2">' + sub + '</div>' +
     '<div class="pills"><div><span class="pl ' + stCls + '">' + esc(o.status) + '</span>' + payPill(o) + '</div>' + (payable(o) ? '<button type="button" class="paysm" data-order="' + oi + '">Pay now</button>' : '') + '</div>' + pend + chgTag + '</summary>' +
@@ -732,7 +732,7 @@ function render(v){
     '<div class="tiles3"><button type="button" class="tl" data-tile="total"><small>Total ordered</small><b>' + inr(total) + '</b><span class="go">Tap to see</span></button>' +
     '<button type="button" class="tl paid" data-tile="paid"><small>Paid so far</small><b>' + inr(paid) + '</b><span class="go">Tap to see</span></button>' +
     '<button type="button" class="tl due' + (due > 0 ? '' : ' zero') + '" data-tile="due"><small>Balance to pay</small><b>' + inr(due) + '</b><span class="go">Tap to see</span></button></div>' +
-    (chgSum > 0 || chgDir > 0 ? '<div class="chgbox"><div class="kv"><b>Charges to pay us (separate)</b><b>' + inr(chgSum) + '</b></div>' + (chgDir > 0 ? '<div class="kv"><span>You pay the transporter directly</span><span>' + inr(chgDir) + '</span></div>' : '') + '<p class="ng">Transport and porter charges are shown under each order. They are not part of the balance above.</p></div>' : '') +
+    (chgSum > 0 || chgDir > 0 ? '<div class="chgbox">' + (chgSum > 0 ? '<div class="kv"><span>Balance above includes transport and other charges</span><b>' + inr(chgSum) + '</b></div>' : '') + (chgDir > 0 ? '<div class="kv"><span>You pay the transporter directly</span><span>' + inr(chgDir) + '</span></div>' : '') + '<p class="ng">Each order shows its own transport and other charges as a separate line.</p></div>' : '') +
     (ownerMode() ? '<button type="button" class="qsh" data-qshare="1">Quick share: picture and link</button><p class="note2 qsn" id="qshMsg">Only you see this button. It sends the customer a picture of this summary together with the link.</p>' : '') +
     (canPay ? '<button type="button" class="paybig" data-payall="1">Pay now<small>Balance ' + inr(due) + '</small></button>' : '') +
     (ASK_ENABLED && nLots ? askBoxHtml() : '') +
