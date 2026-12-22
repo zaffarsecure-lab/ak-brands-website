@@ -127,13 +127,15 @@ export function calc(o){
   const balRaw = r2(payable - creditAmt - received);
   /* The balance is goods plus the prepaid charges still to collect. Money received above the goods balance is applied to those charges. goodsBal is the goods part alone. */
   const chAuto = r2(Math.min(chDueM, Math.max(0, -balRaw))), balance = r2(balRaw + chDueM), goodsBal = balRaw, chGot = r2(chGotM + chAuto), chDue = r2(chDueM - chAuto);
+  /* Split of the balance: goods are cleared first, then charges added to the bill, then prepaid charges. */
+  const billedCh = r2(fs.total + chTotal), goodsPart = r2(payable - billedCh), goodsDue = r2(Math.max(0, goodsPart - creditAmt - received)), chAllDue = r2(Math.max(0, balance - goodsDue)), chBillDue = r2(Math.min(billedCh, chAllDue)), chPreDue = r2(chAllDue - chBillDue);
   const supPaid = (o.supplierPayments || []).reduce((a, p) => a + num(p.amount), 0);
   const supDue = r2(sup - supPaid);
   const profit = r2(taxable + chTaxable - sup - freightCost - extraCost - chCost);
   const margin = taxable > 0 ? (profit / taxable) * 100 : 0;
   const payStatus = payable <= 0 ? "No amount yet" : (balance <= 0 ? "Paid in full" : (received > 0 ? "Part paid" : "Unpaid"));
   const supStatus = sup <= 0 ? "No supplier amount" : (supDue <= 0 ? "Paid" : (supPaid > 0 ? "Part paid" : "Not paid"));
-  return { lines, mode, goods: r2(goods), taxable: r2(taxable), goodsTax: r2(goodsTax), freightTax: fs.tax, tax: r2(goodsTax + fs.tax + chTax), chargesBilled: r2(chTotal), chargesTaxable: r2(chTaxable), chargesTax: r2(chTax), chargesCost: r2(chCost), chPre, chGot, chGotM, chAuto, chDue, chDirect, goodsBal, freightBilled, freightTotal: fs.total, freightCost, extraCost,
+  return { lines, mode, goods: r2(goods), taxable: r2(taxable), goodsTax: r2(goodsTax), freightTax: fs.tax, tax: r2(goodsTax + fs.tax + chTax), chargesBilled: r2(chTotal), chargesTaxable: r2(chTaxable), chargesTax: r2(chTax), chargesCost: r2(chCost), chPre, chGot, chGotM, chAuto, chDue, chDirect, goodsBal, billedCh, goodsDue, chAllDue, chBillDue, chPreDue, freightBilled, freightTotal: fs.total, freightCost, extraCost,
     payable: r2(payable), credit: creditAmt, creditOut, received: r2(received), balance, sup: r2(sup), supPaid: r2(supPaid), supDue, profit, margin, payStatus, supStatus };
 }
 
