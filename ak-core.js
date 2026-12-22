@@ -125,15 +125,15 @@ export function calc(o){
   const creditOut = r2(crList.reduce((a, x) => a + num(x.refunded) + num(x.held) + (x.applied || []).reduce((b2, y) => b2 + num(y && y.amount), 0), 0));
   const received = (o.payments || []).reduce((a, p) => a + num(p.amount), 0) - creditOut;
   const balRaw = r2(payable - creditAmt - received);
-  /* Money received above the goods balance is applied to the prepaid charges that are still to collect. */
-  const chAuto = r2(Math.min(chDueM, Math.max(0, -balRaw))), balance = r2(balRaw + chAuto), chGot = r2(chGotM + chAuto), chDue = r2(chDueM - chAuto);
+  /* The balance is goods plus the prepaid charges still to collect. Money received above the goods balance is applied to those charges. goodsBal is the goods part alone. */
+  const chAuto = r2(Math.min(chDueM, Math.max(0, -balRaw))), balance = r2(balRaw + chDueM), goodsBal = balRaw, chGot = r2(chGotM + chAuto), chDue = r2(chDueM - chAuto);
   const supPaid = (o.supplierPayments || []).reduce((a, p) => a + num(p.amount), 0);
   const supDue = r2(sup - supPaid);
   const profit = r2(taxable + chTaxable - sup - freightCost - extraCost - chCost);
   const margin = taxable > 0 ? (profit / taxable) * 100 : 0;
   const payStatus = payable <= 0 ? "No amount yet" : (balance <= 0 ? "Paid in full" : (received > 0 ? "Part paid" : "Unpaid"));
   const supStatus = sup <= 0 ? "No supplier amount" : (supDue <= 0 ? "Paid" : (supPaid > 0 ? "Part paid" : "Not paid"));
-  return { lines, mode, goods: r2(goods), taxable: r2(taxable), goodsTax: r2(goodsTax), freightTax: fs.tax, tax: r2(goodsTax + fs.tax + chTax), chargesBilled: r2(chTotal), chargesTaxable: r2(chTaxable), chargesTax: r2(chTax), chargesCost: r2(chCost), chPre, chGot, chGotM, chAuto, chDue, chDirect, freightBilled, freightTotal: fs.total, freightCost, extraCost,
+  return { lines, mode, goods: r2(goods), taxable: r2(taxable), goodsTax: r2(goodsTax), freightTax: fs.tax, tax: r2(goodsTax + fs.tax + chTax), chargesBilled: r2(chTotal), chargesTaxable: r2(chTaxable), chargesTax: r2(chTax), chargesCost: r2(chCost), chPre, chGot, chGotM, chAuto, chDue, chDirect, goodsBal, freightBilled, freightTotal: fs.total, freightCost, extraCost,
     payable: r2(payable), credit: creditAmt, creditOut, received: r2(received), balance, sup: r2(sup), supPaid: r2(supPaid), supDue, profit, margin, payStatus, supStatus };
 }
 
@@ -367,7 +367,7 @@ export function buildOrderView(o){
     customerName: o.customer.firm || o.customer.name || "",
     items, mode: c.mode, goods: c.goods, gstAdded: c.mode === "excl" ? c.goodsTax : 0, gstIncluded: c.mode === "incl" ? c.tax : 0,
     chg: (() => { let au = c.chAuto; return (o.otherCharges || []).filter((x) => x && (x.payer === "pre" || x.payer === "direct") && num(x.amount) > 0).map((x) => { let left = x.payer === "pre" ? r2(Math.max(0, num(x.amount) - Math.max(0, num(x.got)))) : 0; const tk = Math.min(left, au); left = r2(left - tk); au = r2(au - tk); return { label: String(x.label || "Charge").slice(0, 40), kind: x.payer, amount: r2(num(x.amount)), left }; }); })(), chgDue: c.chDue,
-    freight: c.freightTotal, chgTotal: c.chPre, total: r2(c.payable - c.credit + c.chPre), received: r2(c.received + c.chGotM), balance: r2(Math.max(0, c.balance) + c.chDue),
+    freight: c.freightTotal, chgTotal: c.chPre, total: r2(c.payable - c.credit + c.chPre), received: r2(c.received + c.chGotM), balance: Math.max(0, c.balance),
     payments: (o.payments || []).filter((p) => num(p.amount) > 0).map((p) => ({ date: p.date || "", kind: p.kind || "Part payment", mode: p.mode || "", amount: num(p.amount) })).concat((o.otherCharges || []).filter((x) => x && x.payer === "pre" && num(x.got) > 0).map((x) => ({ date: x.gotOn || "", kind: "Received towards " + String(x.label || "charges").slice(0, 30), mode: "", amount: r2(Math.min(num(x.amount), num(x.got))) }))).concat((o.credits || []).filter((x) => x && !x.cancelled && num(x.refunded) > 0).map((x) => ({ date: x.date || "", kind: "Returned to you", mode: x.mode || "", amount: -r2(num(x.refunded)) }))),
     delivery: { transporter: d.transporter || "", lr: d.lr || "", dispatchDate: d.dispatchDate || "", expectedDate: d.expectedDate || "", deliveredDate: d.deliveredDate || "", note: d.note || "" }
   };
