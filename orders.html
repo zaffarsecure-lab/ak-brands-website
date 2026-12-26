@@ -4213,10 +4213,10 @@ function bpModel(){
     (o.payments || []).forEach((p, i) => { const a = num(p.amount); if (!(a > 0)) return; const key = p.rcpt ? p.rcpt + (p.rcptPay != null ? "#" + p.rcptPay : "") : (o.orderNo + "#" + i), g = groups[key] || (groups[key] = { id: key, date: p.date || "", kind: p.kind || "Part payment", mode: p.mode || "", amt: 0, tot: num(p.rcptTotal), file: null, sh: {} });
       g.sh[o.orderNo] = (g.sh[o.orderNo] || 0) + a; g.amt += a; if (p.rcptFile && !g.file) g.file = p.rcptFile; });
   });
-  const total = sel.reduce((a, o) => a + calc(o).payable, 0);
+  const total = sel.reduce((a, o) => { const q = calc(o); return a + q.payable + q.chPre; }, 0), chGotAll = sel.reduce((a, o) => a + calc(o).chGotM, 0);
   let pays = Object.values(groups).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
   pays.forEach((g) => { if (g.tot > 0) g.amt = g.tot; const e = bpPI.get(g.id) || {}; g.img = e.img || null; g.cov = !!e.cov; g.has = !!g.file || !!e.img; g.lab = g.kind; g.dshort = String(fmtDate(g.date)).slice(0, 6).trim(); g.share = Object.values(g.sh).reduce((a, v) => a + v, 0); });
-  const paid = pays.reduce((a, g) => a + g.share, 0);
+  const paid = pays.reduce((a, g) => a + g.share, 0) + chGotAll;
   if (pays.length === 1 && paid >= total - 0.5) pays[0].lab = "Full amount";
   CUR = { sel: sel.map((o) => ({ no: o.orderNo, lots: lots.filter((l) => l.o === o.orderNo) })), lots, pays, paid, total };
   return CUR;
@@ -4235,7 +4235,7 @@ function bpResults(){
   const by = {}; L.forEach((o) => { const k = groupKeyOf(o); (by[k] = by[k] || []).push(o); });
   return Object.keys(by).map((k) => { const o0 = by[k][0], c = o0.customer || {};
     return '<div style="margin-top:8px"><b>' + esc(c.name || c.firm || "No name") + '</b> <small>' + esc(prettyPhone(c.phone) || "") + ' &middot; ' + esc([c.city, c.state].filter(Boolean).join(" ")) + '</small></div>' + by[k].map((o) => { const cc = calc(o), lt = (o.items || []).filter((i) => i.lotNo || i.name).map((i) => "Lot " + esc(i.lotNo || "") + " " + esc(plain(i.name || ""))).join(", ");
-      return '<label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" data-bo="' + esc(o.orderNo) + '"' + (bp.sel.has(o.orderNo) ? " checked" : "") + '><span><b>' + esc(o.orderNo) + '</b> &middot; ' + inr(cc.payable) + (cc.balance > 0.5 ? ' &middot; balance ' + inr(cc.balance) : ' &middot; <b>fully paid</b>') + '<br><small>' + lt + '</small></span></label>'; }).join(""); }).join("");
+      return '<label class="chk" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" data-bo="' + esc(o.orderNo) + '"' + (bp.sel.has(o.orderNo) ? " checked" : "") + '><span><b>' + esc(o.orderNo) + '</b> &middot; ' + inr(cc.payable + cc.chPre) + (cc.balance > 0.5 ? ' &middot; balance ' + inr(cc.balance) : ' &middot; <b>fully paid</b>') + '<br><small>' + lt + '</small></span></label>'; }).join(""); }).join("");
 }
 function bpThumb(img, w, h){ if (!img) return '<div style="width:' + w + 'px;height:' + h + 'px;flex:0 0 ' + w + 'px;border:1px dashed #999;border-radius:8px"></div>'; const c = document.createElement("canvas"), r = Math.min(1, 160 / Math.max(img.width, img.height)); c.width = img.width * r; c.height = img.height * r; c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); return '<img src="' + c.toDataURL("image/jpeg", .5) + '" style="width:' + w + 'px;height:' + h + 'px;flex:0 0 ' + w + 'px;object-fit:contain;background:#222;border-radius:8px">'; }
 async function bpLoadPays(){
