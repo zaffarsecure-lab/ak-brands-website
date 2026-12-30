@@ -3,6 +3,8 @@ export const STATUSES = ["Booked", "Token received", "Packing video sent", "Bala
 export const UNITS = ["Pcs", "Units", "Boxes", "Kit", "Others"];
 export const PAY_KINDS = ["Token", "Part payment", "Balance"];
 export const PAY_MODES = ["UPI", "Bank transfer", "Cash", "Cheque", "Other"];
+/* Discounts live in the payment lists as a special "mode". They change balances but are not money. */
+export const DISC_C = "Discount given to customer", DISC_S = "Discount from supplier";
 export const FREIGHT_MODES = { billed: "Added to customer's bill", ours: "Our cost (not billed)", topay: "Customer pays transporter directly" };
 export const GST_MODES = { incl: "Rates already include GST", excl: "GST is added on top of rates" };
 export const STATES = [["Andaman and Nicobar Islands","35"],["Andhra Pradesh","37"],["Arunachal Pradesh","12"],["Assam","18"],["Bihar","10"],["Chandigarh","04"],["Chhattisgarh","22"],["Dadra and Nagar Haveli and Daman and Diu","26"],["Delhi","07"],["Goa","30"],["Gujarat","24"],["Haryana","06"],["Himachal Pradesh","02"],["Jammu and Kashmir","01"],["Jharkhand","20"],["Karnataka","29"],["Kerala","32"],["Ladakh","38"],["Lakshadweep","31"],["Madhya Pradesh","23"],["Maharashtra","27"],["Manipur","14"],["Meghalaya","17"],["Mizoram","15"],["Nagaland","13"],["Odisha","21"],["Puducherry","34"],["Punjab","03"],["Rajasthan","08"],["Sikkim","11"],["Tamil Nadu","33"],["Telangana","36"],["Tripura","16"],["Uttar Pradesh","09"],["Uttarakhand","05"],["West Bengal","19"]];
@@ -131,12 +133,13 @@ export function calc(o){
   const billedCh = r2(fs.total + chTotal), goodsPart = r2(payable - billedCh), goodsDue = r2(Math.max(0, goodsPart - creditAmt - received)), chAllDue = r2(Math.max(0, balance - goodsDue)), chBillDue = r2(Math.min(billedCh, chAllDue)), chPreDue = r2(chAllDue - chBillDue);
   const supPaid = (o.supplierPayments || []).reduce((a, p) => a + num(p.amount), 0);
   const supDue = r2(sup - supPaid);
-  const profit = r2(taxable + chTaxable - sup - freightCost - extraCost - chCost);
+  const discCust = r2((o.payments || []).filter((p) => p && p.mode === DISC_C).reduce((a, p) => a + num(p.amount), 0)), discSup = r2((o.supplierPayments || []).filter((p) => p && p.mode === DISC_S).reduce((a, p) => a + num(p.amount), 0));
+  const profit = r2(taxable + chTaxable - sup - freightCost - extraCost - chCost + discSup);
   const margin = taxable > 0 ? (profit / taxable) * 100 : 0;
   const payStatus = payable <= 0 ? "No amount yet" : (balance <= 0 ? "Paid in full" : (received > 0 ? "Part paid" : "Unpaid"));
   const supStatus = sup <= 0 ? "No supplier amount" : (supDue <= 0 ? "Paid" : (supPaid > 0 ? "Part paid" : "Not paid"));
   return { lines, mode, goods: r2(goods), taxable: r2(taxable), goodsTax: r2(goodsTax), freightTax: fs.tax, tax: r2(goodsTax + fs.tax + chTax), chargesBilled: r2(chTotal), chargesTaxable: r2(chTaxable), chargesTax: r2(chTax), chargesCost: r2(chCost), chPre, chGot, chGotM, chAuto, chDue, chDirect, goodsBal, billedCh, goodsDue, chAllDue, chBillDue, chPreDue, freightBilled, freightTotal: fs.total, freightCost, extraCost,
-    payable: r2(payable), credit: creditAmt, creditOut, received: r2(received), balance, sup: r2(sup), supPaid: r2(supPaid), supDue, profit, margin, payStatus, supStatus };
+    payable: r2(payable), credit: creditAmt, creditOut, received: r2(received), balance, sup: r2(sup), supPaid: r2(supPaid), supDue, discCust, discSup, profit, margin, payStatus, supStatus };
 }
 
 /* What the customer may see. No supplier price, supplier payments, profit or margin. */
@@ -370,7 +373,7 @@ export function buildOrderView(o){
     items, mode: c.mode, goods: c.goods, gstAdded: c.mode === "excl" ? c.goodsTax : 0, gstIncluded: c.mode === "incl" ? c.tax : 0,
     chg: (() => { let au = c.chAuto; return (o.otherCharges || []).filter((x) => x && (x.payer === "pre" || x.payer === "direct") && num(x.amount) > 0).map((x) => { let left = x.payer === "pre" ? r2(Math.max(0, num(x.amount) - Math.max(0, num(x.got)))) : 0; const tk = Math.min(left, au); left = r2(left - tk); au = r2(au - tk); return { label: String(x.label || "Charge").slice(0, 40), kind: x.payer, amount: r2(num(x.amount)), left }; }); })(), chgDue: c.chDue,
     freight: c.freightTotal, chgTotal: c.chPre, total: r2(c.payable - c.credit + c.chPre), received: r2(c.received + c.chGotM), balance: Math.max(0, c.balance),
-    payments: (o.payments || []).filter((p) => num(p.amount) > 0).map((p) => ({ date: p.date || "", kind: p.kind || "Part payment", mode: p.mode || "", amount: num(p.amount) })).concat((o.otherCharges || []).filter((x) => x && x.payer === "pre" && num(x.got) > 0).map((x) => ({ date: x.gotOn || "", kind: "Received towards " + String(x.label || "charges").slice(0, 30), mode: "", amount: r2(Math.min(num(x.amount), num(x.got))) }))).concat((o.credits || []).filter((x) => x && !x.cancelled && num(x.refunded) > 0).map((x) => ({ date: x.date || "", kind: "Returned to you", mode: x.mode || "", amount: -r2(num(x.refunded)) }))),
+    payments: (o.payments || []).filter((p) => num(p.amount) > 0).map((p) => p.mode === DISC_C ? ({ date: p.date || "", kind: "Discount allowed", mode: "", amount: num(p.amount) }) : ({ date: p.date || "", kind: p.kind || "Part payment", mode: p.mode || "", amount: num(p.amount) })).concat((o.otherCharges || []).filter((x) => x && x.payer === "pre" && num(x.got) > 0).map((x) => ({ date: x.gotOn || "", kind: "Received towards " + String(x.label || "charges").slice(0, 30), mode: "", amount: r2(Math.min(num(x.amount), num(x.got))) }))).concat((o.credits || []).filter((x) => x && !x.cancelled && num(x.refunded) > 0).map((x) => ({ date: x.date || "", kind: "Returned to you", mode: x.mode || "", amount: -r2(num(x.refunded)) }))),
     delivery: { transporter: d.transporter || "", lr: d.lr || "", dispatchDate: d.dispatchDate || "", expectedDate: d.expectedDate || "", deliveredDate: d.deliveredDate || "", note: d.note || "" }
   };
 }
